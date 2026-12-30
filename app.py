@@ -19,23 +19,134 @@ st.set_page_config(
 if "page" not in st.session_state:
     st.session_state.page = "Dashboard"
 
-# CUSTOM DESIGN
+
+# =====================================
+# PREMIUM LIGHT THEME
+# BLUE + GOLD DESIGN
+# =====================================
+
 st.markdown("""
 <style>
+
+/* MAIN BACKGROUND */
 .stApp {
-    background-color: #f5f7fb;
-}
-[data-testid="stSidebar"] {
-    background-color: #ffffff;
-}
-.block-container {
-    padding-top: 2rem;
-}
-h1, h2, h3 {
+    background: #F4F7FC;
     color: #172554;
 }
+
+/* MAIN CONTENT */
+.block-container {
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+    max-width: 1500px;
+}
+
+/* SIDEBAR */
+[data-testid="stSidebar"] {
+    background: #172554;
+}
+
+[data-testid="stSidebar"] * {
+    color: #FFFFFF;
+}
+
+/* HEADINGS */
+h1, h2, h3 {
+    color: #172554;
+    font-weight: 700;
+}
+
+/* METRIC CARDS */
+[data-testid="stMetric"] {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    padding: 20px;
+    border-radius: 14px;
+    box-shadow: 0 3px 12px rgba(23,37,84,0.05);
+}
+
+/* METRIC VALUES */
+[data-testid="stMetricValue"] {
+    color: #2563EB;
+    font-weight: 800;
+}
+
+/* BUTTONS */
+.stButton > button {
+    background: #2563EB;
+    color: white;
+    border: none;
+    border-radius: 9px;
+    font-weight: 600;
+    transition: all 0.2s ease;
+}
+
+.stButton > button:hover {
+    background: #172554;
+    color: #FBBF24;
+    border: 1px solid #FBBF24;
+}
+
+/* INPUT FIELDS */
+.stSelectbox, .stNumberInput,
+.stTextInput {
+    border-radius: 10px;
+}
+
+/* DATAFRAMES */
+[data-testid="stDataFrame"] {
+    background: white;
+    border-radius: 12px;
+}
+
+/* DIVIDERS */
+hr {
+    border-color: #DCE4F1;
+}
+
+/* SUCCESS */
+.stAlert {
+    border-radius: 10px;
+}
+
+/* GOLD ACCENT */
+.gold-accent {
+    color: #D99A00;
+    font-weight: 700;
+}
+
+/* SIDEBAR BUTTONS */
+[data-testid="stSidebar"] .stButton > button {
+    background: #243B70;
+    border: 1px solid #344B7D;
+    color: white;
+    text-align: left;
+}
+
+[data-testid="stSidebar"] .stButton > button:hover {
+    background: #D99A00;
+    color: #172554;
+}
+
+/* SMOOTH APPEARANCE */
+.stMarkdown, [data-testid="stMetric"] {
+    animation: fadeIn 0.4s ease-in;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0.5;
+        transform: translateY(5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 </style>
 """, unsafe_allow_html=True)
+
 
 # SIDEBAR
 st.sidebar.title("📈 ADVANCED AI")
