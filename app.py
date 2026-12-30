@@ -178,27 +178,122 @@ st.write(
 
 st.divider()
 
-# DASHBOARD
-if st.session_state.page == "Dashboard":
 
-    st.subheader("Trading Dashboard")
+# =====================================
+# PREMIUM TRADING DASHBOARD V2
+# =====================================
 
-    c1, c2, c3 = st.columns(3)
+if page == "Dashboard":
 
-    c1.metric("Market Status", "Connecting")
-    c2.metric("AI Engine", "Initializing")
-    c3.metric("Broker", "Deriv")
+    st.subheader("Trading Overview")
 
-    st.info("Deriv market data connection will be activated in the next stage.")
+    st.write(
+        "Welcome to your Advanced AI Trading Workspace."
+    )
 
-    st.subheader("Market Watch")
+    # ACCOUNT OVERVIEW
+    st.markdown("### 💼 Account Overview")
 
-    markets = pd.DataFrame({
-        "Market": ["Volatility 75", "Volatility 100", "Gold", "Bitcoin"],
-        "Status": ["Waiting", "Waiting", "Waiting", "Waiting"]
-    })
+    col1, col2, col3, col4 = st.columns(4)
 
-    st.dataframe(markets, use_container_width=True, hide_index=True)
+    with col1:
+        st.metric(
+            "Broker",
+            "Deriv",
+            help="Your selected market data provider"
+        )
+
+    with col2:
+        st.metric(
+            "Connection",
+            "Offline",
+            delta="Awaiting API"
+        )
+
+    with col3:
+        st.metric(
+            "AI Engine",
+            "Preparing",
+            delta="Rule-Based V1"
+        )
+
+    with col4:
+        st.metric(
+            "Execution",
+            "Manual",
+            delta="Confirmation Mode"
+        )
+
+    st.divider()
+
+    # MARKET WATCH
+    st.markdown("### 📊 Market Watch")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        with st.container(border=True):
+            st.markdown("#### 🥇 Gold")
+            st.markdown("**XAUUSD**")
+            st.caption("Gold against US Dollar")
+            st.warning("Waiting for Deriv connection")
+
+    with col2:
+        with st.container(border=True):
+            st.markdown("#### 📈 Synthetic Indices")
+            st.markdown("**Deriv Synthetic Markets**")
+            st.caption("Volatility Indices and other available markets")
+            st.warning("Waiting for Deriv connection")
+
+    st.divider()
+
+    # AI SYSTEM STATUS
+    st.markdown("### 🧠 AI System Status")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        with st.container(border=True):
+            st.markdown("#### Technical Analysis")
+            st.write("Market Structure")
+            st.write("Liquidity Analysis")
+            st.write("Order Blocks & FVG")
+            st.info("Development in progress")
+
+    with col2:
+        with st.container(border=True):
+            st.markdown("#### AI Signal Engine")
+            st.write("BUY / SELL signal detection")
+            st.write("Multi-Timeframe Confirmation")
+            st.write("Risk and Reward Analysis")
+            st.info("Development in progress")
+
+    st.divider()
+
+    # QUICK ACCESS
+    st.markdown("### ⚡ Trading Workspace")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.markdown("**📡 Live Market**")
+        st.caption("Live and historical price data")
+
+    with col2:
+        st.markdown("**🎯 AI Analysis**")
+        st.caption("Trading opportunities and signals")
+
+    with col3:
+        st.markdown("**🛡️ Risk Management**")
+        st.caption("Position sizing and capital protection")
+
+    st.divider()
+
+    st.caption(
+        "System status: Development Mode | "
+        "Broker: Deriv | Manual Confirmation Only"
+    )
+
 
 # CHART ANALYSIS
 elif st.session_state.page == "Chart Analysis":
