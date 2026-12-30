@@ -1,0 +1,137 @@
+
+/* =========================================
+   ADVANCED AI TRADING ASSISTANT V2
+   PREMIUM LIGHT THEME — BLUE + GOLD
+========================================= */
+
+:root {
+    --background: #F3F6FC;
+    --surface: #FFFFFF;
+    --primary: #2563EB;
+    --primary-dark: #172554;
+    --gold: #D9A441;
+    --text: #1E293B;
+    --muted: #64748B;
+    --border: #E2E8F0;
+    --success: #16A34A;
+    --danger: #DC2626;
+}
+
+/* MAIN APPLICATION */
+.stApp {
+    background: var(--background);
+    color: var(--text);
+}
+
+/* MAIN CONTENT */
+.block-container {
+    max-width: 1500px;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+/* HEADER */
+[data-testid="stHeader"] {
+    background: transparent;
+}
+
+/* SIDEBAR */
+[data-testid="stSidebar"] {
+    background: var(--primary-dark);
+    border-right: 1px solid #263B68;
+}
+
+[data-testid="stSidebar"] * {
+    color: #FFFFFF;
+}
+
+/* HEADINGS */
+h1, h2, h3 {
+    color: var(--primary-dark);
+    font-weight: 750;
+}
+
+/* METRIC CARDS */
+[data-testid="stMetric"] {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 3px 12px rgba(23, 37, 84, 0.05);
+}
+
+[data-testid="stMetricValue"] {
+    color: var(--primary);
+    font-weight: 800;
+}
+
+/* BUTTONS */
+.stButton button {
+    background: var(--primary);
+    color: #FFFFFF;
+    border: 1px solid var(--primary);
+    border-radius: 10px;
+    min-height: 44px;
+    font-weight: 650;
+    transition: all 0.2s ease;
+}
+
+.stButton button:hover {
+    background: var(--primary-dark);
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+/* INPUTS */
+.stTextInput input,
+.stNumberInput input {
+    border-radius: 9px;
+}
+
+/* SELECT BOX */
+.stSelectbox [data-baseweb="select"] {
+    border-radius: 9px;
+}
+
+/* DATAFRAMES */
+[data-testid="stDataFrame"] {
+    border-radius: 12px;
+    border: 1px solid var(--border);
+}
+
+/* DIVIDERS */
+hr {
+    border-color: var(--border);
+}
+
+/* CAPTIONS */
+small,
+.stCaption {
+    color: var(--muted);
+}
+
+/* ALERTS */
+[data-testid="stAlert"] {
+    border-radius: 11px;
+}
+
+/* GOLD ACCENT */
+.gold-accent {
+    color: var(--gold);
+    font-weight: 750;
+}
+
+/* SIDEBAR RADIO NAVIGATION */
+[data-testid="stSidebar"] [role="radiogroup"] label {
+    border-radius: 8px;
+    padding: 7px;
+}
+
+/* SMOOTH APPEARANCE */
+[data-testid="stMetric"] {
+    transition: transform 0.2s ease;
+}
+
+[data-testid="stMetric"]:hover {
+    transform: translateY(-2px);
+}
