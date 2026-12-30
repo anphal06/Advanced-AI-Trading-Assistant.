@@ -1,12 +1,13 @@
 
 # ==============================================================
-# ADVANCED AI TRADING ASSISTANT V4
-# TRADINGVIEW LIGHT CHART + DERIV DATA + AI ANALYSIS
+# ADVANCED AI TRADING ASSISTANT V4.1
+# TRADINGVIEW LIGHT + DERIV MARKET DATA + AI ANALYSIS
 # ==============================================================
 
 import json
+import time
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -20,7 +21,7 @@ import websocket
 # ==============================================================
 
 st.set_page_config(
-    page_title="Advanced AI Trading Assistant V4",
+    page_title="Advanced AI Trading Assistant",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -73,12 +74,13 @@ h1, h2, h3 {
 
 css_path = Path("assets/style.css")
 
-st.markdown(
-    f"<style>{css_path.read_text(encoding='utf-8')}</style>"
-    if css_path.exists()
-    else CSS,
-    unsafe_allow_html=True
-)
+if css_path.exists():
+    st.markdown(
+        f"<style>{css_path.read_text(encoding='utf-8')}</style>",
+        unsafe_allow_html=True
+    )
+else:
+    st.markdown(CSS, unsafe_allow_html=True)
 
 
 # ==============================================================
@@ -91,7 +93,9 @@ defaults = {
     "balance": 50.0,
     "selected_symbol": None,
     "timeframe": "M5",
-    "candle_count": 500
+    "candle_count": 500,
+    "deriv_connection_error": None,
+    "deriv_data_error": None
 }
 
 for key, value in defaults.items():
@@ -100,28 +104,88 @@ for key, value in defaults.items():
 
 
 # ==============================================================
-# 4. DERIV API CONNECTION
+# 4. DERIV CONNECTION ENGINE
 # ==============================================================
 
-def deriv_request(payload, timeout=15):
+def deriv_request(payload, timeout=20):
 
     ws = None
 
     try:
         ws = websocket.create_connection(
             DERIV_WS,
-            timeout=timeout
+            timeout=timeout,
+            enable_multithread=True
         )
 
-        ws.send(json.dumps(payload))
-        response = ws.recv()
+        request = dict(payload)
+        request["req_id"] = 1001
 
-        return json.loads(response)
+        ws.send(json.dumps(request))
+
+        deadline = time.monotonic() + timeout
+
+        while time.monotonic() < deadline:
+
+            try:
+                raw = ws.recv()
+
+                if not raw:
+                    continue
+
+                data = json.loads(raw)
+
+                if data.get("error"):
+                    error = data["error"]
+
+                    return {
+                        "error": error.get(
+                            "message",
+                            str(error)
+                        ),
+                        "details": data
+                    }
+
+                if data.get("req_id") == 1001:
+                    return data
+
+                expected_type = None
+
+                if "active_symbols" in payload:
+                    expected_type = "active_symbols"
+
+                elif "ticks_history" in payload:
+                    expected_type = "candles"
+
+                if data.get("msg_type") == expected_type:
+                    return data
+
+                if expected_type == "candles" and "candles" in data:
+                    return data
+
+                if expected_type == "active_symbols" and "active_symbols" in data:
+                    return data
+
+            except websocket.WebSocketTimeoutException:
+                break
+
+        return {
+            "error": (
+                "Deriv response timeout. "
+                "Connection opened but no matching response arrived."
+            )
+        }
 
     except Exception as error:
-        return {"error": str(error)}
+
+        return {
+            "error": (
+                f"{type(error).__name__}: {str(error)}"
+            )
+        }
 
     finally:
+
         if ws:
             try:
                 ws.close()
@@ -129,20 +193,28 @@ def deriv_request(payload, timeout=15):
                 pass
 
 
+# ==============================================================
+# 5. DERIV SYMBOLS
+# ==============================================================
+
 @st.cache_data(ttl=600, show_spinner=False)
 def get_deriv_symbols():
 
     response = deriv_request({
-        "active_symbols": "brief",
-        "product_type": "basic"
+        "active_symbols": "brief"
     })
 
     if "error" in response:
-        return {}
+        return {}, response["error"]
+
+    active = response.get("active_symbols", [])
+
+    if not active:
+        return {}, "Deriv returned an empty active_symbols list."
 
     result = {}
 
-    for item in response.get("active_symbols", []):
+    for item in active:
 
         symbol = item.get("symbol")
         name = item.get("display_name", symbol)
@@ -150,8 +222,15 @@ def get_deriv_symbols():
         if symbol:
             result[f"{name} ({symbol})"] = symbol
 
-    return result
+    if not result:
+        return {}, "No usable symbols found in Deriv response."
 
+    return result, None
+
+
+# ==============================================================
+# 6. HISTORICAL CANDLES
+# ==============================================================
 
 def get_candles(symbol, timeframe, count=500):
 
@@ -164,18 +243,33 @@ def get_candles(symbol, timeframe, count=500):
     })
 
     if "error" in response:
+
+        st.session_state.deriv_data_error = response["error"]
+
         return pd.DataFrame()
 
     candles = response.get("candles", [])
 
     if not candles:
+
+        st.session_state.deriv_data_error = (
+            "Deriv returned no historical candles."
+        )
+
         return pd.DataFrame()
 
     df = pd.DataFrame(candles)
 
-    required = ["epoch", "open", "high", "low", "close"]
+    required = [
+        "epoch", "open", "high", "low", "close"
+    ]
 
     if not all(column in df.columns for column in required):
+
+        st.session_state.deriv_data_error = (
+            "Unexpected candle response format."
+        )
+
         return pd.DataFrame()
 
     for column in required:
@@ -196,7 +290,7 @@ def get_candles(symbol, timeframe, count=500):
 
 
 # ==============================================================
-# 5. INDICATORS
+# 7. INDICATORS
 # ==============================================================
 
 def calculate_indicators(df):
@@ -251,7 +345,7 @@ def calculate_indicators(df):
 
 
 # ==============================================================
-# 6. TRADINGVIEW LIGHTWEIGHT CHART
+# 8. TRADINGVIEW LIGHTWEIGHT CHART
 # ==============================================================
 
 def tradingview_chart(df, symbol, timeframe):
@@ -296,186 +390,176 @@ def tradingview_chart(df, symbol, timeframe):
                 "value": float(row["EMA200"])
             })
 
-    chart_data = {
+    payload = json.dumps({
         "candles": candles,
         "ema20": ema20,
         "ema50": ema50,
         "ema200": ema200
-    }
-
-    payload = json.dumps(chart_data)
+    })
 
     html = f"""
     <!DOCTYPE html>
     <html>
     <head>
-        <meta name="viewport"
-              content="width=device-width, initial-scale=1.0">
+    <meta name="viewport"
+    content="width=device-width, initial-scale=1.0">
 
-        <script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js">
-        </script>
+    <script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
 
-        <style>
-            * {{
-                box-sizing: border-box;
-            }}
+    <style>
+    * {{ box-sizing: border-box; }}
 
-            body {{
-                margin: 0;
-                padding: 0;
-                background: #ffffff;
-                font-family: Arial, sans-serif;
-            }}
+    body {{
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        font-family: Arial, sans-serif;
+    }}
 
-            #chart {{
-                width: 100%;
-                height: 510px;
-            }}
+    #chart {{
+        width: 100%;
+        height: 510px;
+    }}
 
-            #status {{
-                padding: 7px 12px;
-                font-size: 12px;
-                color: #64748b;
-                background: #f8fafc;
-                border-bottom: 1px solid #e2e8f0;
-            }}
-        </style>
+    #status {{
+        padding: 7px 12px;
+        font-size: 12px;
+        color: #64748b;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+    }}
+    </style>
     </head>
 
     <body>
 
-        <div id="status">
-            {symbol} | {timeframe} | Deriv Market Data
-        </div>
+    <div id="status">
+    {symbol} | {timeframe} | Deriv Market Data
+    </div>
 
-        <div id="chart"></div>
+    <div id="chart"></div>
 
-        <script>
+    <script>
 
-        const data = {payload};
+    const data = {payload};
 
-        const container = document.getElementById("chart");
+    const container = document.getElementById("chart");
 
-        const chart = LightweightCharts.createChart(
-            container,
-            {{
-                width: container.clientWidth,
-                height: 510,
+    const chart = LightweightCharts.createChart(
+        container,
+        {{
+            width: container.clientWidth,
+            height: 510,
 
-                layout: {{
-                    background: {{
-                        type: "solid",
-                        color: "#ffffff"
-                    }},
-                    textColor: "#334155",
-                    fontSize: 12
+            layout: {{
+                background: {{
+                    type: "solid",
+                    color: "#ffffff"
                 }},
+                textColor: "#334155",
+                fontSize: 12
+            }},
 
-                grid: {{
-                    vertLines: {{
-                        color: "#eef2f7"
-                    }},
-                    horzLines: {{
-                        color: "#eef2f7"
-                    }}
-                }},
+            grid: {{
+                vertLines: {{ color: "#eef2f7" }},
+                horzLines: {{ color: "#eef2f7" }}
+            }},
 
-                crosshair: {{
-                    mode: LightweightCharts.CrosshairMode.Normal
-                }},
+            crosshair: {{
+                mode: LightweightCharts.CrosshairMode.Normal
+            }},
 
-                rightPriceScale: {{
-                    borderColor: "#d9e1ec",
-                    scaleMargins: {{
-                        top: 0.1,
-                        bottom: 0.1
-                    }}
-                }},
-
-                timeScale: {{
-                    borderColor: "#d9e1ec",
-                    timeVisible: true,
-                    secondsVisible: false,
-                    rightOffset: 8,
-                    barSpacing: 8
-                }},
-
-                handleScroll: {{
-                    mouseWheel: true,
-                    pressedMouseMove: true,
-                    horzTouchDrag: true,
-                    vertTouchDrag: true
-                }},
-
-                handleScale: {{
-                    mouseWheel: true,
-                    pinch: true,
-                    axisPressedMouseMove: true
+            rightPriceScale: {{
+                borderColor: "#d9e1ec",
+                scaleMargins: {{
+                    top: 0.1,
+                    bottom: 0.1
                 }}
+            }},
+
+            timeScale: {{
+                borderColor: "#d9e1ec",
+                timeVisible: true,
+                secondsVisible: false,
+                rightOffset: 8,
+                barSpacing: 8
+            }},
+
+            handleScroll: {{
+                mouseWheel: true,
+                pressedMouseMove: true,
+                horzTouchDrag: true,
+                vertTouchDrag: true
+            }},
+
+            handleScale: {{
+                mouseWheel: true,
+                pinch: true,
+                axisPressedMouseMove: true
             }}
-        );
+        }}
+    );
 
-        const candleSeries = chart.addSeries(
-            LightweightCharts.CandlestickSeries,
-            {{
-                upColor: "#16a34a",
-                downColor: "#dc2626",
-                borderUpColor: "#16a34a",
-                borderDownColor: "#dc2626",
-                wickUpColor: "#16a34a",
-                wickDownColor: "#dc2626"
-            }}
-        );
+    const candleSeries = chart.addSeries(
+        LightweightCharts.CandlestickSeries,
+        {{
+            upColor: "#16a34a",
+            downColor: "#dc2626",
+            borderUpColor: "#16a34a",
+            borderDownColor: "#dc2626",
+            wickUpColor: "#16a34a",
+            wickDownColor: "#dc2626"
+        }}
+    );
 
-        candleSeries.setData(data.candles);
+    candleSeries.setData(data.candles);
 
-        const ema20Series = chart.addSeries(
-            LightweightCharts.LineSeries,
-            {{
-                color: "#2563eb",
-                lineWidth: 2,
-                title: "EMA20"
-            }}
-        );
+    const ema20Series = chart.addSeries(
+        LightweightCharts.LineSeries,
+        {{
+            color: "#2563eb",
+            lineWidth: 2,
+            title: "EMA20"
+        }}
+    );
 
-        ema20Series.setData(data.ema20);
+    ema20Series.setData(data.ema20);
 
-        const ema50Series = chart.addSeries(
-            LightweightCharts.LineSeries,
-            {{
-                color: "#d4a017",
-                lineWidth: 2,
-                title: "EMA50"
-            }}
-        );
+    const ema50Series = chart.addSeries(
+        LightweightCharts.LineSeries,
+        {{
+            color: "#d4a017",
+            lineWidth: 2,
+            title: "EMA50"
+        }}
+    );
 
-        ema50Series.setData(data.ema50);
+    ema50Series.setData(data.ema50);
 
-        const ema200Series = chart.addSeries(
-            LightweightCharts.LineSeries,
-            {{
-                color: "#9333ea",
-                lineWidth: 2,
-                title: "EMA200"
-            }}
-        );
+    const ema200Series = chart.addSeries(
+        LightweightCharts.LineSeries,
+        {{
+            color: "#9333ea",
+            lineWidth: 2,
+            title: "EMA200"
+        }}
+    );
 
-        ema200Series.setData(data.ema200);
+    ema200Series.setData(data.ema200);
 
-        chart.timeScale().fitContent();
+    chart.timeScale().fitContent();
 
-        const resizeObserver = new ResizeObserver(entries => {{
-            if (entries.length > 0) {{
-                chart.applyOptions({{
-                    width: container.clientWidth
-                }});
-            }}
-        }});
+    const resizeObserver = new ResizeObserver(entries => {{
+        if (entries.length > 0) {{
+            chart.applyOptions({{
+                width: container.clientWidth
+            }});
+        }}
+    }});
 
-        resizeObserver.observe(container);
+    resizeObserver.observe(container);
 
-        </script>
-
+    </script>
     </body>
     </html>
     """
@@ -488,7 +572,7 @@ def tradingview_chart(df, symbol, timeframe):
 
 
 # ==============================================================
-# 7. MARKET STRUCTURE
+# 9. MARKET STRUCTURE
 # ==============================================================
 
 def market_structure(df):
@@ -500,7 +584,6 @@ def market_structure(df):
         }
 
     recent = df.tail(100)
-
     last = recent.iloc[-1]
 
     previous_high = recent["high"].iloc[:-10].max()
@@ -543,7 +626,7 @@ def market_structure(df):
 
 
 # ==============================================================
-# 8. LIQUIDITY
+# 10. LIQUIDITY
 # ==============================================================
 
 def liquidity_analysis(df):
@@ -569,15 +652,19 @@ def liquidity_analysis(df):
     return {
         "Buy-Side Liquidity": float(recent["high"].max()),
         "Sell-Side Liquidity": float(recent["low"].min()),
-        "Potential Equal Highs": float(recent["high"].tail(20).max()),
-        "Potential Equal Lows": float(recent["low"].tail(20).min()),
+        "Potential Equal Highs": float(
+            recent["high"].tail(20).max()
+        ),
+        "Potential Equal Lows": float(
+            recent["low"].tail(20).min()
+        ),
         "Possible High Sweep": bool(sweep_high),
         "Possible Low Sweep": bool(sweep_low)
     }
 
 
 # ==============================================================
-# 9. FVG
+# 11. FAIR VALUE GAPS
 # ==============================================================
 
 def detect_fvg(df):
@@ -609,7 +696,7 @@ def detect_fvg(df):
 
 
 # ==============================================================
-# 10. CANDLE ANALYSIS
+# 12. CANDLE ANALYSIS
 # ==============================================================
 
 def candle_analysis(df):
@@ -621,7 +708,6 @@ def candle_analysis(df):
     previous = df.iloc[-2]
 
     body = abs(candle["close"] - candle["open"])
-
     full_range = candle["high"] - candle["low"]
 
     upper_wick = (
@@ -666,11 +752,15 @@ def candle_analysis(df):
     ):
         return "Bearish Engulfing"
 
-    return "Bullish Candle" if candle["close"] > candle["open"] else "Bearish Candle"
+    return (
+        "Bullish Candle"
+        if candle["close"] > candle["open"]
+        else "Bearish Candle"
+    )
 
 
 # ==============================================================
-# 11. AI SIGNAL ENGINE
+# 13. AI SIGNAL ENGINE
 # ==============================================================
 
 def ai_signal(df):
@@ -739,7 +829,7 @@ def ai_signal(df):
 
 
 # ==============================================================
-# 12. LOAD MARKET DATA
+# 14. CACHED MARKET DATA
 # ==============================================================
 
 @st.cache_data(ttl=3, show_spinner=False)
@@ -755,7 +845,7 @@ def cached_market_data(symbol, timeframe, count):
 
 
 # ==============================================================
-# 13. NAVIGATION
+# 15. NAVIGATION
 # ==============================================================
 
 pages = [
@@ -770,8 +860,7 @@ pages = [
 ]
 
 st.sidebar.title("📈 ADVANCED AI")
-
-st.sidebar.caption("Trading Assistant V4")
+st.sidebar.caption("Trading Assistant V4.1")
 
 st.session_state.nav_page = st.sidebar.radio(
     "Navigation",
@@ -783,25 +872,38 @@ st.sidebar.divider()
 
 
 # ==============================================================
-# 14. SYMBOL SELECTION
+# 16. DERIV SYMBOL SELECTION
 # ==============================================================
 
 with st.spinner("Connecting to Deriv..."):
-    symbols = get_deriv_symbols()
+
+    symbols, deriv_error = get_deriv_symbols()
 
 if not symbols:
 
-    st.error(
-        "Deriv connection failed. "
-        "Check your internet and try again."
+    st.error("Deriv connection or market-data request failed.")
+
+    st.warning(
+        "The application could not retrieve market symbols."
     )
 
-    if st.button("Retry"):
+    st.code(str(deriv_error))
+
+    st.caption(
+        "This diagnostic message helps identify whether "
+        "the problem is a timeout, WebSocket connection, "
+        "or Deriv API response."
+    )
+
+    if st.button("Retry Deriv Connection"):
+
         st.cache_data.clear()
         st.rerun()
 
     st.stop()
 
+
+st.sidebar.success("Deriv Connected")
 
 symbol_names = list(symbols.keys())
 
@@ -852,7 +954,7 @@ st.session_state.candle_count = count
 
 
 # ==============================================================
-# 15. COMMON DATA
+# 17. COMMON FUNCTIONS
 # ==============================================================
 
 def load_data():
@@ -874,29 +976,14 @@ def show_metrics(df):
 
     c1, c2, c3, c4 = st.columns(4)
 
-    c1.metric(
-        "Price",
-        f"{last['close']:.5f}"
-    )
-
-    c2.metric(
-        "RSI",
-        f"{last['RSI']:.2f}"
-    )
-
-    c3.metric(
-        "EMA20",
-        f"{last['EMA20']:.5f}"
-    )
-
-    c4.metric(
-        "ATR",
-        f"{last['ATR']:.5f}"
-    )
+    c1.metric("Price", f"{last['close']:.5f}")
+    c2.metric("RSI", f"{last['RSI']:.2f}")
+    c3.metric("EMA20", f"{last['EMA20']:.5f}")
+    c4.metric("ATR", f"{last['ATR']:.5f}")
 
 
 # ==============================================================
-# 16. DASHBOARD
+# 18. DASHBOARD
 # ==============================================================
 
 if st.session_state.nav_page == "Dashboard":
@@ -939,7 +1026,6 @@ if st.session_state.nav_page == "Dashboard":
         with right:
 
             st.subheader("Market Structure")
-
             st.write(structure)
 
         tradingview_chart(
@@ -949,7 +1035,11 @@ if st.session_state.nav_page == "Dashboard":
         )
 
     else:
+
         st.warning("Market data unavailable.")
+
+        if st.session_state.deriv_data_error:
+            st.code(st.session_state.deriv_data_error)
 
     st.subheader("Analysis Modules")
 
@@ -977,7 +1067,7 @@ if st.session_state.nav_page == "Dashboard":
 
 
 # ==============================================================
-# 17. LIVE MARKET
+# 19. LIVE MARKET
 # ==============================================================
 
 elif st.session_state.nav_page == "Live Market":
@@ -989,9 +1079,9 @@ elif st.session_state.nav_page == "Live Market":
     )
 
     st.info(
-        "Market candles are refreshed automatically. "
-        "This is periodic candle polling, not a continuous "
-        "tick subscription yet."
+        "Market candles are refreshed periodically. "
+        "Continuous tick subscription will be added "
+        "in a later development stage."
     )
 
     @st.fragment(run_every="3s")
@@ -1000,7 +1090,12 @@ elif st.session_state.nav_page == "Live Market":
         live_df = load_data()
 
         if live_df.empty:
+
             st.error("Market data unavailable.")
+
+            if st.session_state.deriv_data_error:
+                st.code(st.session_state.deriv_data_error)
+
             return
 
         show_metrics(live_df)
@@ -1019,12 +1114,13 @@ elif st.session_state.nav_page == "Live Market":
     live_market()
 
     if st.button("Refresh Market Now"):
+
         st.cache_data.clear()
         st.rerun()
 
 
 # ==============================================================
-# 18. AI ANALYSIS
+# 20. AI ANALYSIS
 # ==============================================================
 
 elif st.session_state.nav_page == "AI Analysis":
@@ -1034,7 +1130,11 @@ elif st.session_state.nav_page == "AI Analysis":
     df = load_data()
 
     if df.empty:
+
         st.error("Market data unavailable.")
+
+        if st.session_state.deriv_data_error:
+            st.code(st.session_state.deriv_data_error)
 
     else:
 
@@ -1061,11 +1161,9 @@ elif st.session_state.nav_page == "AI Analysis":
             st.write("•", reason)
 
         st.subheader("Market Structure")
-
         st.json(market_structure(df))
 
         st.subheader("Liquidity")
-
         st.json(liquidity_analysis(df))
 
         tradingview_chart(
@@ -1081,7 +1179,7 @@ elif st.session_state.nav_page == "AI Analysis":
 
 
 # ==============================================================
-# 19. TECHNICAL ANALYSIS
+# 21. TECHNICAL ANALYSIS
 # ==============================================================
 
 elif st.session_state.nav_page == "Technical Analysis":
@@ -1091,7 +1189,11 @@ elif st.session_state.nav_page == "Technical Analysis":
     df = load_data()
 
     if df.empty:
+
         st.error("No market data.")
+
+        if st.session_state.deriv_data_error:
+            st.code(st.session_state.deriv_data_error)
 
     else:
 
@@ -1114,29 +1216,12 @@ elif st.session_state.nav_page == "Technical Analysis":
 
             st.json(market_structure(df))
 
-            st.write(
-                "HH = Higher High | HL = Higher Low"
-            )
-
-            st.write(
-                "LH = Lower High | LL = Lower Low"
-            )
-
-            st.write(
-                "BOS = Break of Structure"
-            )
-
-            st.write(
-                "CHoCH / MSS = Possible market direction change"
-            )
-
-            st.write(
-                "Internal and External Structure"
-            )
-
-            st.write(
-                "Premium, Discount and Dealing Range"
-            )
+            st.write("HH = Higher High | HL = Higher Low")
+            st.write("LH = Lower High | LL = Lower Low")
+            st.write("BOS = Break of Structure")
+            st.write("CHoCH / MSS = Possible market direction change")
+            st.write("Internal and External Structure")
+            st.write("Premium, Discount and Dealing Range")
 
         with tabs[1]:
 
@@ -1165,10 +1250,12 @@ elif st.session_state.nav_page == "Technical Analysis":
             gaps = detect_fvg(df)
 
             if gaps:
+
                 st.dataframe(
                     pd.DataFrame(gaps),
                     use_container_width=True
                 )
+
             else:
                 st.info("No FVG found.")
 
@@ -1251,17 +1338,9 @@ elif st.session_state.nav_page == "Technical Analysis":
                 f"{recent['low'].min():.5f}"
             )
 
-            st.write(
-                "Fresh / Mitigated / Strong / Weak Zones"
-            )
-
-            st.write(
-                "Rally-Base-Drop | Drop-Base-Rally"
-            )
-
-            st.write(
-                "Rally-Base-Rally | Drop-Base-Drop"
-            )
+            st.write("Fresh / Mitigated / Strong / Weak Zones")
+            st.write("Rally-Base-Drop | Drop-Base-Rally")
+            st.write("Rally-Base-Rally | Drop-Base-Drop")
 
         with tabs[6]:
 
@@ -1277,13 +1356,8 @@ elif st.session_state.nav_page == "Technical Analysis":
                 last["high"] - last["low"]
             )
 
-            st.write(
-                "Range Manipulation | False Breakout"
-            )
-
-            st.write(
-                "Reversal Confirmation | CRT Entry"
-            )
+            st.write("Range Manipulation | False Breakout")
+            st.write("Reversal Confirmation | CRT Entry")
 
         with tabs[7]:
 
@@ -1314,7 +1388,7 @@ elif st.session_state.nav_page == "Technical Analysis":
 
             st.info(
                 "Full simultaneous multi-timeframe data analysis "
-                "will be implemented in the next development stage."
+                "will be implemented in a later development stage."
             )
 
         with tabs[9]:
@@ -1339,7 +1413,7 @@ elif st.session_state.nav_page == "Technical Analysis":
 
 
 # ==============================================================
-# 20. RISK MANAGEMENT
+# 22. RISK MANAGEMENT
 # ==============================================================
 
 elif st.session_state.nav_page == "Risk Management":
@@ -1382,7 +1456,6 @@ elif st.session_state.nav_page == "Risk Management":
     if entry > 0 and sl > 0:
 
         risk_amount = balance * risk / 100
-
         distance = abs(entry - sl)
 
         target = (
@@ -1398,9 +1471,9 @@ elif st.session_state.nav_page == "Risk Management":
         c.metric("Estimated TP", f"{target:.5f}")
 
         st.warning(
-            "Hii si lot-size calculator sahihi ya broker. "
-            "Position sizing inahitaji contract specifications "
-            "za instrument husika."
+            "This is not a broker-accurate lot-size calculator. "
+            "Position sizing requires actual instrument "
+            "contract specifications."
         )
 
     st.subheader("Risk Rules")
@@ -1414,7 +1487,7 @@ elif st.session_state.nav_page == "Risk Management":
 
 
 # ==============================================================
-# 21. TRADING JOURNAL
+# 23. TRADING JOURNAL
 # ==============================================================
 
 elif st.session_state.nav_page == "Trading Journal":
@@ -1447,9 +1520,7 @@ elif st.session_state.nav_page == "Trading Journal":
         if submit:
 
             st.session_state.journal.append({
-                "Date": datetime.now().strftime(
-                    "%Y-%m-%d %H:%M"
-                ),
+                "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "Market": market,
                 "Direction": direction,
                 "Result": result,
@@ -1487,7 +1558,7 @@ elif st.session_state.nav_page == "Trading Journal":
 
 
 # ==============================================================
-# 22. BACKTESTING
+# 24. BACKTESTING
 # ==============================================================
 
 elif st.session_state.nav_page == "Backtesting":
@@ -1556,7 +1627,7 @@ elif st.session_state.nav_page == "Backtesting":
 
 
 # ==============================================================
-# 23. SETTINGS
+# 25. SETTINGS
 # ==============================================================
 
 elif st.session_state.nav_page == "Settings":
@@ -1568,9 +1639,7 @@ elif st.session_state.nav_page == "Settings":
     st.info("Trading Mode: Manual Confirmation")
 
     st.write("Chart: TradingView Lightweight Charts")
-
     st.write("Theme: TradingView Light")
-
     st.write("Maximum candles:", MAX_CANDLES)
 
     st.write(
@@ -1610,13 +1679,13 @@ elif st.session_state.nav_page == "Settings":
 
 
 # ==============================================================
-# 24. FOOTER
+# 26. FOOTER
 # ==============================================================
 
 st.divider()
 
 st.caption(
-    "ADVANCED AI TRADING ASSISTANT V4 | "
+    "ADVANCED AI TRADING ASSISTANT V4.1 | "
     "TRADINGVIEW LIGHT CHART | DERIV DATA"
 )
 
@@ -1624,4 +1693,5 @@ st.caption(
     "Technical analysis is not a guarantee of future results. "
     "Always manage risk."
 )
+
 
