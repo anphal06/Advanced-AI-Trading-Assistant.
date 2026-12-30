@@ -103,15 +103,25 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
+
 # ==============================================================
-# 4. DERIV CONNECTION ENGINE
+# 4. DERIV CONNECTION ENGINE - V4.2
 # ==============================================================
 
 def deriv_request(payload, timeout=20):
 
     ws = None
 
+    expected_type = None
+
+    if "active_symbols" in payload:
+        expected_type = "active_symbols"
+
+    elif "ticks_history" in payload:
+        expected_type = "candles"
+
     try:
+
         ws = websocket.create_connection(
             DERIV_WS,
             timeout=timeout,
@@ -128,6 +138,7 @@ def deriv_request(payload, timeout=20):
         while time.monotonic() < deadline:
 
             try:
+
                 raw = ws.recv()
 
                 if not raw:
@@ -135,7 +146,9 @@ def deriv_request(payload, timeout=20):
 
                 data = json.loads(raw)
 
+                # Handle API errors
                 if data.get("error"):
+
                     error = data["error"]
 
                     return {
@@ -146,24 +159,17 @@ def deriv_request(payload, timeout=20):
                         "details": data
                     }
 
-                if data.get("req_id") == 1001:
-                    return data
+                # Handle newer API error format
+                if data.get("errors"):
 
-                expected_type = None
+                    return {
+                        "error": str(data["errors"]),
+                        "details": data
+                    }
 
-                if "active_symbols" in payload:
-                    expected_type = "active_symbols"
-
-                elif "ticks_history" in payload:
-                    expected_type = "candles"
-
+                # Only accept the expected response type
                 if data.get("msg_type") == expected_type:
-                    return data
 
-                if expected_type == "candles" and "candles" in data:
-                    return data
-
-                if expected_type == "active_symbols" and "active_symbols" in data:
                     return data
 
             except websocket.WebSocketTimeoutException:
@@ -171,8 +177,7 @@ def deriv_request(payload, timeout=20):
 
         return {
             "error": (
-                "Deriv response timeout. "
-                "Connection opened but no matching response arrived."
+                f"Timeout waiting for {expected_type} response."
             )
         }
 
@@ -187,14 +192,16 @@ def deriv_request(payload, timeout=20):
     finally:
 
         if ws:
+
             try:
                 ws.close()
+
             except Exception:
                 pass
 
 
 # ==============================================================
-# 5. DERIV SYMBOLS
+# 5. DERIV SYMBOLS - NEW API RESPONSE FORMAT
 # ==============================================================
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -205,27 +212,52 @@ def get_deriv_symbols():
     })
 
     if "error" in response:
+
         return {}, response["error"]
 
     active = response.get("active_symbols", [])
 
-    if not active:
-        return {}, "Deriv returned an empty active_symbols list."
+    if not isinstance(active, list) or not active:
+
+        return {}, (
+            "No active symbols returned. "
+            f"Response keys: {list(response.keys())}"
+        )
 
     result = {}
 
     for item in active:
 
-        symbol = item.get("symbol")
-        name = item.get("display_name", symbol)
+        if not isinstance(item, dict):
+            continue
+
+        # NEW DERIV API FIELD NAMES
+        symbol = (
+            item.get("underlying_symbol")
+            or item.get("symbol")
+        )
+
+        name = (
+            item.get("underlying_symbol_name")
+            or item.get("display_name")
+            or symbol
+        )
 
         if symbol:
+
             result[f"{name} ({symbol})"] = symbol
 
     if not result:
-        return {}, "No usable symbols found in Deriv response."
+
+        sample = active[0] if active else {}
+
+        return {}, (
+            "Symbols received but could not be parsed. "
+            f"First item fields: {list(sample.keys())}"
+        )
 
     return result, None
+
 
 
 # ==============================================================
