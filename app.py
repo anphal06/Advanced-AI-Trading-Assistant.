@@ -1296,101 +1296,187 @@ def process_signal_notifications(df, result, market, timeframe):
     return ready, readiness_reasons
 
 
+
 # ==============================================================
-# 13C. CONFIRMED TRADE MONITORING
+# 13C. MULTI-TRADE CONFIRMATION & MONITORING ENGINE
 # ==============================================================
 
-def monitor_confirmed_trade(df):
+def get_active_trades():
 
-    trade = st.session_state.get("confirmed_trade")
+    if "confirmed_trades" not in st.session_state:
+        st.session_state.confirmed_trades = []
 
-    if not trade or trade["status"] != "ACTIVE" or df.empty:
-        return
+    return st.session_state.confirmed_trades
 
-    price = float(df.iloc[-1]["close"])
 
-    direction = trade["direction"]
+def sync_latest_confirmed_trade():
 
-    if direction == "BUY":
+    trades = get_active_trades()
 
-        if price <= trade["sl"]:
-            event = "STOP LOSS HIT"
+    active = [
+        trade for trade in trades
+        if trade["status"] == "ACTIVE"
+    ]
 
-        elif price >= trade["tp3"]:
-            event = "TP3 HIT"
+    if active:
+        st.session_state.confirmed_trade = active[-1]
 
-        elif price >= trade["tp2"]:
-            event = "TP2 HIT"
-
-        elif price >= trade["tp1"]:
-            event = "TP1 HIT"
-
-        else:
-            event = None
+    elif trades:
+        st.session_state.confirmed_trade = trades[-1]
 
     else:
+        st.session_state.confirmed_trade = None
 
-        if price >= trade["sl"]:
-            event = "STOP LOSS HIT"
 
-        elif price <= trade["tp3"]:
-            event = "TP3 HIT"
+# --------------------------------------------------------------
+# MONITOR ALL ACTIVE TRADES
+# --------------------------------------------------------------
 
-        elif price <= trade["tp2"]:
-            event = "TP2 HIT"
+def monitor_confirmed_trade(df=None):
 
-        elif price <= trade["tp1"]:
-            event = "TP1 HIT"
+    trades = get_active_trades()
 
-        else:
-            event = None
+    if not trades:
+        return
 
-    if event:
+    if "trade_alerts_sent" not in st.session_state:
+        st.session_state.trade_alerts_sent = []
 
-        alert_key = f"{trade['id']}_{event}"
+    for trade in trades:
 
-        if alert_key not in st.session_state.trade_alerts_sent:
+        if trade["status"] != "ACTIVE":
+            continue
 
-            details = (
-                f"Direction: {direction}\n"
-                f"Entry: {trade['entry']:.5f}\n"
-                f"Current price: {price:.5f}\n"
-                f"SL: {trade['sl']:.5f}\n"
-                f"TP1: {trade['tp1']:.5f}\n"
-                f"TP2: {trade['tp2']:.5f}\n"
-                f"TP3: {trade['tp3']:.5f}"
-            )
+        try:
 
-            dispatch_notification(
-                event,
-                trade["market"],
-                trade["timeframe"],
-                details
-            )
+            trade_symbol = trade.get("symbol")
 
-            st.session_state.trade_alerts_sent.append(
-                alert_key
-            )
+            # Reuse current chart data when it matches.
+            if (
+                df is not None
+                and not df.empty
+                and trade_symbol == st.session_state.get(
+                    "selected_symbol"
+                )
+            ):
+                trade_df = df
 
-        if event in ["STOP LOSS HIT", "TP3 HIT"]:
-            trade["status"] = "CLOSED"
+            else:
 
-        st.session_state.confirmed_trade = trade
+                trade_df = cached_market_data(
+                    trade_symbol,
+                    trade["timeframe"],
+                    st.session_state.get("candle_count", 500)
+                )
 
+            if trade_df is None or trade_df.empty:
+                continue
+
+            price = float(trade_df.iloc[-1]["close"])
+
+            direction = trade["direction"]
+
+            events = []
+
+            # BUY TRADE
+            if direction == "BUY":
+
+                if price <= trade["sl"]:
+                    events = ["STOP LOSS HIT"]
+
+                else:
+
+                    if price >= trade["tp1"]:
+                        events.append("TP1 HIT")
+
+                    if price >= trade["tp2"]:
+                        events.append("TP2 HIT")
+
+                    if price >= trade["tp3"]:
+                        events.append("TP3 HIT")
+
+            # SELL TRADE
+            elif direction == "SELL":
+
+                if price >= trade["sl"]:
+                    events = ["STOP LOSS HIT"]
+
+                else:
+
+                    if price <= trade["tp1"]:
+                        events.append("TP1 HIT")
+
+                    if price <= trade["tp2"]:
+                        events.append("TP2 HIT")
+
+                    if price <= trade["tp3"]:
+                        events.append("TP3 HIT")
+
+            # SEND EACH EVENT ONLY ONCE
+            for event in events:
+
+                alert_key = f"{trade['id']}_{event}"
+
+                if alert_key not in st.session_state.trade_alerts_sent:
+
+                    details = (
+                        f"Trade ID: {trade['id']}\n"
+                        f"Direction: {direction}\n"
+                        f"Entry: {trade['entry']:.5f}\n"
+                        f"Current price: {price:.5f}\n"
+                        f"SL: {trade['sl']:.5f}\n"
+                        f"TP1: {trade['tp1']:.5f}\n"
+                        f"TP2: {trade['tp2']:.5f}\n"
+                        f"TP3: {trade['tp3']:.5f}"
+                    )
+
+                    dispatch_notification(
+                        event,
+                        trade["market"],
+                        trade["timeframe"],
+                        details
+                    )
+
+                    st.session_state.trade_alerts_sent.append(
+                        alert_key
+                    )
+
+                if event in ["STOP LOSS HIT", "TP3 HIT"]:
+                    trade["status"] = "CLOSED"
+
+            trade["last_price"] = price
+
+        except Exception as e:
+
+            trade["monitor_error"] = str(e)
+
+    sync_latest_confirmed_trade()
+
+
+# --------------------------------------------------------------
+# CONFIRM NEW TRADE
+# --------------------------------------------------------------
 
 def confirm_trade_setup(setup, market, timeframe):
 
     if not setup:
         return False
 
+    if "confirmed_trades" not in st.session_state:
+        st.session_state.confirmed_trades = []
+
+    # Resolve the actual Deriv symbol.
+    trade_symbol = symbols.get(market, market)
+
     trade_id = (
-        f"{market}_{timeframe}_"
-        f"{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        f"{trade_symbol}_{timeframe}_"
+        f"{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
     )
 
     trade = {
         "id": trade_id,
         "market": market,
+        "symbol": trade_symbol,
         "timeframe": timeframe,
         "direction": setup["direction"],
         "entry": float(setup["entry"]),
@@ -1404,12 +1490,16 @@ def confirm_trade_setup(setup, market, timeframe):
         )
     }
 
-    st.session_state.confirmed_trade = trade
+    # Add trade without replacing existing active trades.
+    st.session_state.confirmed_trades.append(trade)
+
+    sync_latest_confirmed_trade()
 
     dispatch_notification(
         "ENTRY CONFIRMED",
         market,
         timeframe,
+        f"Trade ID: {trade_id}\n"
         f"Direction: {trade['direction']}\n"
         f"Entry: {trade['entry']:.5f}\n"
         f"SL: {trade['sl']:.5f}\n"
@@ -1421,23 +1511,54 @@ def confirm_trade_setup(setup, market, timeframe):
     return True
 
 
-def cancel_confirmed_trade():
+# --------------------------------------------------------------
+# CANCEL TRADE
+# --------------------------------------------------------------
 
-    trade = st.session_state.get("confirmed_trade")
+def cancel_confirmed_trade(trade_id=None):
 
-    if trade and trade["status"] == "ACTIVE":
+    trades = get_active_trades()
 
-        trade["status"] = "CANCELLED"
+    active = [
+        trade for trade in trades
+        if trade["status"] == "ACTIVE"
+    ]
 
-        st.session_state.confirmed_trade = trade
+    if not active:
+        return False
 
-        dispatch_notification(
-            "TRADE CANCELLED",
-            trade["market"],
-            trade["timeframe"],
-            f"Direction: {trade['direction']}\n"
-            f"Entry: {trade['entry']:.5f}"
+    # If no ID is supplied, cancel the latest active trade.
+    if trade_id is None:
+        trade = active[-1]
+
+    else:
+
+        trade = next(
+            (
+                item for item in active
+                if item["id"] == trade_id
+            ),
+            None
         )
+
+    if trade is None:
+        return False
+
+    trade["status"] = "CANCELLED"
+
+    dispatch_notification(
+        "TRADE CANCELLED",
+        trade["market"],
+        trade["timeframe"],
+        f"Trade ID: {trade['id']}\n"
+        f"Direction: {trade['direction']}\n"
+        f"Entry: {trade['entry']:.5f}"
+    )
+
+    sync_latest_confirmed_trade()
+
+    return True
+
 
 # ==============================================================
 # 14. CACHED MARKET DATA
