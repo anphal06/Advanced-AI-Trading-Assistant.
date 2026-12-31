@@ -1571,12 +1571,14 @@ if st.session_state.nav_page == "Dashboard":
         show_metrics(df)
 
         signal = ai_signal(df, timeframe)
-process_signal_notifications(
-    df,
-    signal,
-    selected_name,
-    timeframe
-)
+
+        process_signal_notifications(
+            df,
+            signal,
+            selected_name,
+            timeframe
+        )
+
         structure = market_structure(df)
 
         left, right = st.columns(2)
@@ -1637,10 +1639,10 @@ process_signal_notifications(
     cols = st.columns(3)
 
     for i, module in enumerate(modules):
+
         cols[i % 3].markdown(
             f"**{i + 1}. {module}**"
         )
-
 
 # ==============================================================
 # 19. LIVE MARKET
