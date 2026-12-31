@@ -1661,33 +1661,33 @@ elif st.session_state.nav_page == "Live Market":
     )
 
     @st.fragment(run_every="3s")
-def live_market():
+    def live_market():
 
-    live_df = load_data()
+        live_df = load_data()
 
-    if live_df.empty:
+        if live_df.empty:
 
-        st.error("Market data unavailable.")
+            st.error("Market data unavailable.")
 
-        if st.session_state.deriv_data_error:
-            st.code(st.session_state.deriv_data_error)
+            if st.session_state.deriv_data_error:
+                st.code(st.session_state.deriv_data_error)
 
-        return
+            return
 
-    # AI SIGNAL NOTIFICATIONS
-    live_result = ai_signal(live_df, timeframe)
+        # AI SIGNAL NOTIFICATIONS
+        live_result = ai_signal(live_df, timeframe)
 
-    process_signal_notifications(
-        live_df,
-        live_result,
-        selected_name,
-        timeframe
-    )
+        process_signal_notifications(
+            live_df,
+            live_result,
+            selected_name,
+            timeframe
+        )
 
-    # CONFIRMED TRADE MONITORING
-    monitor_confirmed_trade(live_df)
+        # CONFIRMED TRADE MONITORING
+        monitor_confirmed_trade(live_df)
 
-    show_metrics(live_df)
+        show_metrics(live_df)
 
         tradingview_chart(
             live_df,
@@ -1727,15 +1727,16 @@ elif st.session_state.nav_page == "AI Analysis":
 
     else:
 
-        result = ai_signal(df, timeframe)
-process_signal_notifications(
-    df,
-    result,
-    selected_name,
-    timeframe
-)
+                result = ai_signal(df, timeframe)
 
-monitor_confirmed_trade(df)
+        process_signal_notifications(
+            df,
+            result,
+            selected_name,
+            timeframe
+        )
+
+        monitor_confirmed_trade(df)
 
         st.subheader("Market Signal")
 
