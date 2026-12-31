@@ -1859,8 +1859,9 @@ if st.session_state.nav_page == "Dashboard":
             f"**{i + 1}. {module}**"
         )
 
+
 # ==============================================================
-# 19. LIVE MARKET
+# 19. LIVE MARKET + MULTI-MARKET AI SCANNER
 # ==============================================================
 
 elif st.session_state.nav_page == "Live Market":
@@ -1868,17 +1869,107 @@ elif st.session_state.nav_page == "Live Market":
     st.title("Live Market")
 
     st.caption(
-        "TradingView Lightweight Chart | Deriv Market Data"
+        "TradingView Lightweight Chart | Deriv Data "
+        "| Multi-Market AI Scanner"
     )
 
     st.info(
-        "Market candles are refreshed periodically. "
-        "Continuous tick subscription will be added "
-        "in a later development stage."
+        "Scanner monitors your selected markets. "
+        "Market data is refreshed periodically."
     )
 
-    @st.fragment(run_every="3s")
+    @st.fragment(run_every="15s")
     def live_market():
+
+        # ------------------------------------------------------
+        # MULTI-MARKET SCANNER
+        # ------------------------------------------------------
+
+        st.subheader("AI Multi-Market Scanner")
+
+        scanner_results = run_multi_market_scanner(
+            selected_scanner_symbols,
+            timeframe,
+            count
+        )
+
+        if scanner_results:
+
+            # Prevent duplicate BUY/SELL alerts for the
+            # currently displayed chart market.
+            other_market_results = {
+                market_symbol: result
+                for market_symbol, result in scanner_results.items()
+                if market_symbol != symbol
+            }
+
+            process_multi_market_notifications(
+                other_market_results,
+                timeframe
+            )
+
+            scanner_rows = []
+
+            for market_symbol, result in scanner_results.items():
+
+                scanner_rows.append({
+                    "Market": result["market"],
+                    "Symbol": market_symbol,
+                    "Signal": result["signal"],
+                    "Confidence": (
+                        f"{result['confidence']}%"
+                    ),
+                    "Score": result["score"]
+                })
+
+            scanner_df = pd.DataFrame(scanner_rows)
+
+            st.dataframe(
+                scanner_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            buy_count = sum(
+                1 for r in scanner_results.values()
+                if r["signal"] == "BUY"
+            )
+
+            sell_count = sum(
+                1 for r in scanner_results.values()
+                if r["signal"] == "SELL"
+            )
+
+            wait_count = sum(
+                1 for r in scanner_results.values()
+                if r["signal"] == "WAIT"
+            )
+
+            error_count = sum(
+                1 for r in scanner_results.values()
+                if r["signal"] == "ERROR"
+            )
+
+            a, b, c, d = st.columns(4)
+
+            a.metric("BUY", buy_count)
+            b.metric("SELL", sell_count)
+            c.metric("WAIT", wait_count)
+            d.metric("ERROR", error_count)
+
+        else:
+
+            st.warning(
+                "No scanner results. Select markets in the sidebar."
+            )
+
+        st.divider()
+
+        # ------------------------------------------------------
+        # SELECTED MARKET LIVE CHART
+        # ------------------------------------------------------
+
+        st.subheader("Selected Market Chart")
 
         live_df = load_data()
 
@@ -1891,8 +1982,11 @@ elif st.session_state.nav_page == "Live Market":
 
             return
 
-        # AI SIGNAL NOTIFICATIONS
-        live_result = ai_signal(live_df, timeframe)
+        # EXISTING SINGLE-MARKET SIGNAL NOTIFICATIONS
+        live_result = ai_signal(
+            live_df,
+            timeframe
+        )
 
         process_signal_notifications(
             live_df,
@@ -1923,6 +2017,7 @@ elif st.session_state.nav_page == "Live Market":
 
         st.cache_data.clear()
         st.rerun()
+
 
 
 # ==============================================================
