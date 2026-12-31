@@ -791,17 +791,133 @@ def candle_analysis(df):
     )
 
 
+
 # ==============================================================
-# 13. AI SIGNAL ENGINE
+# 13. ADVANCED AI SIGNAL + TRADE SETUP ENGINE
 # ==============================================================
 
-def ai_signal(df):
+def estimate_setup_time(df, target_distance, timeframe):
+
+    if len(df) < 20:
+        return "Insufficient data"
+
+    average_range = (
+        df["high"].sub(df["low"]).tail(20).mean()
+    )
+
+    if pd.isna(average_range) or average_range <= 0:
+        return "Unable to estimate"
+
+    # Conservative estimated movement per candle
+    expected_movement = average_range * 0.5
+
+    estimated_bars = max(
+        1,
+        target_distance / expected_movement
+    )
+
+    timeframe_seconds = TIMEFRAMES[timeframe]
+
+    estimated_minutes = (
+        estimated_bars * timeframe_seconds / 60
+    )
+
+    lower = max(1, int(estimated_minutes * 0.75))
+    upper = max(lower + 1, int(estimated_minutes * 1.5))
+
+    if upper < 60:
+        return f"{lower}-{upper} minutes"
+
+    if lower < 60:
+        return (
+            f"{lower} minutes - "
+            f"{round(upper / 60, 1)} hours"
+        )
+
+    return (
+        f"{round(lower / 60, 1)}-"
+        f"{round(upper / 60, 1)} hours"
+    )
+
+
+def build_trade_setup(df, signal, timeframe):
+
+    if signal not in ["BUY", "SELL"] or len(df) < 30:
+        return None
+
+    last = df.iloc[-1]
+
+    entry = float(last["close"])
+    atr = float(last["ATR"])
+
+    if pd.isna(atr) or atr <= 0:
+        return None
+
+    recent = df.tail(20)
+
+    buffer = atr * 0.2
+
+    if signal == "BUY":
+
+        swing_low = float(recent["low"].min())
+
+        sl = swing_low - buffer
+
+        if sl >= entry:
+            sl = entry - (atr * 1.2)
+
+        risk_distance = entry - sl
+
+        tp1 = entry + risk_distance
+        tp2 = entry + risk_distance * 2
+        tp3 = entry + risk_distance * 3
+
+    else:
+
+        swing_high = float(recent["high"].max())
+
+        sl = swing_high + buffer
+
+        if sl <= entry:
+            sl = entry + (atr * 1.2)
+
+        risk_distance = sl - entry
+
+        tp1 = entry - risk_distance
+        tp2 = entry - risk_distance * 2
+        tp3 = entry - risk_distance * 3
+
+    estimated_time = estimate_setup_time(
+        df,
+        abs(tp2 - entry),
+        timeframe
+    )
+
+    return {
+        "direction": signal,
+        "entry": entry,
+        "stop_loss": sl,
+        "tp1": tp1,
+        "tp2": tp2,
+        "tp3": tp3,
+        "risk_distance": risk_distance,
+        "risk_reward": "1:1 / 1:2 / 1:3",
+        "estimated_time": estimated_time
+    }
+
+
+def ai_signal(df, timeframe):
 
     if len(df) < 200:
+
         return {
             "signal": "WAIT",
             "confidence": 0,
-            "reasons": ["Insufficient historical candles"]
+            "score": 0,
+            "reasons": [
+                "Insufficient historical candles"
+            ],
+            "setup": None
         }
 
     last = df.iloc[-1]
@@ -835,8 +951,10 @@ def ai_signal(df):
 
     if structure["Trend"] == "Bullish":
         score += 1
+        reasons.append("Bullish market structure")
     else:
         score -= 1
+        reasons.append("Bearish market structure")
 
     if score >= 3:
         signal = "BUY"
@@ -852,11 +970,27 @@ def ai_signal(df):
         abs(score) * 20 + 15
     )
 
+    setup = build_trade_setup(
+        df,
+        signal,
+        timeframe
+    )
+
+    if signal != "WAIT" and setup is None:
+
+        signal = "WAIT"
+        confidence = 0
+
+        reasons.append(
+            "Setup unavailable: ATR or price data invalid"
+        )
+
     return {
         "signal": signal,
         "confidence": confidence,
         "score": score,
-        "reasons": reasons
+        "reasons": reasons,
+        "setup": setup
     }
 
 
@@ -1152,7 +1286,7 @@ elif st.session_state.nav_page == "Live Market":
 
 
 # ==============================================================
-# 20. AI ANALYSIS
+# 20. AI ANALYSIS - ADVANCED TRADE PLANNER
 # ==============================================================
 
 elif st.session_state.nav_page == "AI Analysis":
@@ -1170,32 +1304,100 @@ elif st.session_state.nav_page == "AI Analysis":
 
     else:
 
-        result = ai_signal(df)
+        result = ai_signal(df, timeframe)
+
+        st.subheader("Market Signal")
 
         if result["signal"] == "BUY":
-            st.success("BUY")
+            st.success("BUY SIGNAL")
 
         elif result["signal"] == "SELL":
-            st.error("SELL")
+            st.error("SELL SIGNAL")
 
         else:
-            st.warning("WAIT")
+            st.warning("WAIT - No confirmed setup")
 
         a, b, c = st.columns(3)
 
         a.metric("Signal", result["signal"])
-        b.metric("Confidence", f"{result['confidence']}%")
-        c.metric("Score", result.get("score", 0))
+        b.metric("Confidence Estimate", f"{result['confidence']}%")
+        c.metric("Analysis Score", result["score"])
 
         st.subheader("Analysis Reasons")
 
         for reason in result["reasons"]:
             st.write("•", reason)
 
+        setup = result.get("setup")
+
+        if setup:
+
+            st.divider()
+
+            st.subheader("Trade Setup Planner")
+
+            st.caption(
+                "Calculated technical levels. "
+                "Confirm the setup before trading."
+            )
+
+            st.write(
+                f"**Direction:** {setup['direction']}"
+            )
+
+            st.write(
+                f"**Market:** {selected_name}"
+            )
+
+            st.write(
+                f"**Timeframe:** {timeframe}"
+            )
+
+            x1, x2 = st.columns(2)
+
+            x1.metric(
+                "Entry",
+                f"{setup['entry']:.5f}"
+            )
+
+            x2.metric(
+                "Stop Loss",
+                f"{setup['stop_loss']:.5f}"
+            )
+
+            x1, x2, x3 = st.columns(3)
+
+            x1.metric(
+                "TP1 - 1:1",
+                f"{setup['tp1']:.5f}"
+            )
+
+            x2.metric(
+                "TP2 - 1:2",
+                f"{setup['tp2']:.5f}"
+            )
+
+            x3.metric(
+                "TP3 - 1:3",
+                f"{setup['tp3']:.5f}"
+            )
+
+            st.info(
+                "Estimated time to TP2: "
+                + setup["estimated_time"]
+            )
+
+            st.caption(
+                "Time estimation is based on recent candle "
+                "range and is not a guaranteed target time."
+            )
+
+        st.divider()
+
         st.subheader("Market Structure")
         st.json(market_structure(df))
 
-        st.subheader("Liquidity")
+        st.subheader("Liquidity Analysis")
         st.json(liquidity_analysis(df))
 
         tradingview_chart(
@@ -1204,10 +1406,12 @@ elif st.session_state.nav_page == "AI Analysis":
             timeframe
         )
 
-        st.info(
-            "Rule-based technical analysis. "
-            "Signals are estimates, not guaranteed outcomes."
+        st.warning(
+            "This is a rule-based analysis engine, not a "
+            "guaranteed prediction. Entry levels use the latest "
+            "candle close and require manual confirmation."
         )
+
 
 
 # ==============================================================
