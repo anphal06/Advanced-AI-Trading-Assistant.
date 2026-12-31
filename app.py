@@ -1456,6 +1456,108 @@ def cached_market_data(symbol, timeframe, count):
 
 
 # ==============================================================
+# 14B. MULTI-MARKET AI SCANNER ENGINE
+# ==============================================================
+
+def run_multi_market_scanner(markets, timeframe, count):
+
+    scanner_results = {}
+
+    if not markets:
+        return scanner_results
+
+    for market_name, market_symbol in markets.items():
+
+        try:
+
+            df = cached_market_data(
+                market_symbol,
+                timeframe,
+                count
+            )
+
+            if df is None or df.empty:
+                continue
+
+            if len(df) < 50:
+                continue
+
+            result = ai_signal(
+                df,
+                timeframe
+            )
+
+            scanner_results[market_symbol] = {
+                "market": market_name,
+                "symbol": market_symbol,
+                "signal": result.get("signal", "WAIT"),
+                "confidence": result.get("confidence", 0),
+                "score": result.get("score", 0),
+                "reasons": result.get("reasons", []),
+                "setup": result.get("setup")
+            }
+
+        except Exception as e:
+
+            scanner_results[market_symbol] = {
+                "market": market_name,
+                "symbol": market_symbol,
+                "signal": "ERROR",
+                "confidence": 0,
+                "score": 0,
+                "reasons": [str(e)],
+                "setup": None
+            }
+
+    return scanner_results
+
+
+# ==============================================================
+# 14C. MULTI-MARKET NOTIFICATION ENGINE
+# ==============================================================
+
+def process_multi_market_notifications(
+    scanner_results,
+    timeframe
+):
+
+    if "multi_market_signal_states" not in st.session_state:
+        st.session_state.multi_market_signal_states = {}
+
+    for market_symbol, result in scanner_results.items():
+
+        signal = result["signal"]
+
+        if signal not in ("BUY", "SELL"):
+            continue
+
+        previous = (
+            st.session_state.multi_market_signal_states.get(
+                market_symbol
+            )
+        )
+
+        if previous != signal:
+
+            details = (
+                f"Signal: {signal}\n"
+                f"Confidence: {result['confidence']}%\n"
+                f"Score: {result['score']}\n"
+                f"Timeframe: {timeframe}"
+            )
+
+            dispatch_notification(
+                "MULTI-MARKET SIGNAL",
+                result["market"],
+                timeframe,
+                details
+            )
+
+            st.session_state.multi_market_signal_states[
+                market_symbol
+            ] = signal
+
+# ==============================================================
 # 15. NAVIGATION
 # ==============================================================
 
