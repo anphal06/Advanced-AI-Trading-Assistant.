@@ -2035,6 +2035,7 @@ def cached_market_data(symbol, timeframe, count):
     return calculate_indicators(df)
 
 
+
 # ==============================================================
 # 14B. MULTI-MARKET AI SCANNER ENGINE
 # ==============================================================
@@ -2070,11 +2071,29 @@ def run_multi_market_scanner(markets, timeframe, count):
             scanner_results[market_symbol] = {
                 "market": market_name,
                 "symbol": market_symbol,
+
+                # Main AI Signal
                 "signal": result.get("signal", "WAIT"),
                 "confidence": result.get("confidence", 0),
                 "score": result.get("score", 0),
+
+                # Signal Analysis
                 "reasons": result.get("reasons", []),
-                "setup": result.get("setup")
+                "setup": result.get("setup"),
+
+                # Entry Readiness
+                "entry_ready": result.get("entry_ready", False),
+                "readiness_reasons": result.get(
+                    "readiness_reasons", []
+                ),
+
+                # Hybrid SMC + Technical Data
+                "structure": result.get("structure", {}),
+                "liquidity": result.get("liquidity", {}),
+                "candle": result.get("candle", {}),
+                "displacement": result.get("displacement", {}),
+                "fvg": result.get("fvg", [])
+
             }
 
         except Exception as e:
@@ -2086,7 +2105,14 @@ def run_multi_market_scanner(markets, timeframe, count):
                 "confidence": 0,
                 "score": 0,
                 "reasons": [str(e)],
-                "setup": None
+                "setup": None,
+                "entry_ready": False,
+                "readiness_reasons": [],
+                "structure": {},
+                "liquidity": {},
+                "candle": {},
+                "displacement": {},
+                "fvg": []
             }
 
     return scanner_results
