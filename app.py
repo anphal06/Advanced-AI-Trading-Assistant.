@@ -1981,8 +1981,9 @@ if st.session_state.nav_page == "Dashboard":
         )
 
 
+
 # ==============================================================
-# 19. LIVE MARKET + MULTI-MARKET AI SCANNER
+# 19. LIVE MARKET + MULTI-MARKET SCANNER + ACTIVE TRADES
 # ==============================================================
 
 elif st.session_state.nav_page == "Live Market":
@@ -2016,8 +2017,6 @@ elif st.session_state.nav_page == "Live Market":
 
         if scanner_results:
 
-            # Prevent duplicate BUY/SELL alerts for the
-            # currently displayed chart market.
             other_market_results = {
                 market_symbol: result
                 for market_symbol, result in scanner_results.items()
@@ -2037,16 +2036,12 @@ elif st.session_state.nav_page == "Live Market":
                     "Market": result["market"],
                     "Symbol": market_symbol,
                     "Signal": result["signal"],
-                    "Confidence": (
-                        f"{result['confidence']}%"
-                    ),
+                    "Confidence": f"{result['confidence']}%",
                     "Score": result["score"]
                 })
 
-            scanner_df = pd.DataFrame(scanner_rows)
-
             st.dataframe(
-                scanner_df,
+                pd.DataFrame(scanner_rows),
                 use_container_width=True,
                 hide_index=True
             )
@@ -2103,7 +2098,6 @@ elif st.session_state.nav_page == "Live Market":
 
             return
 
-        # EXISTING SINGLE-MARKET SIGNAL NOTIFICATIONS
         live_result = ai_signal(
             live_df,
             timeframe
@@ -2116,8 +2110,167 @@ elif st.session_state.nav_page == "Live Market":
             timeframe
         )
 
-        # CONFIRMED TRADE MONITORING
+        # ------------------------------------------------------
+        # MONITOR ALL CONFIRMED TRADES
+        # ------------------------------------------------------
+
         monitor_confirmed_trade(live_df)
+
+        st.divider()
+
+        # ------------------------------------------------------
+        # ACTIVE TRADES DASHBOARD
+        # ------------------------------------------------------
+
+        st.subheader("Active Trades Dashboard")
+
+        all_trades = st.session_state.get(
+            "confirmed_trades", []
+        )
+
+        if all_trades:
+
+            active_trades = [
+                trade for trade in all_trades
+                if trade["status"] == "ACTIVE"
+            ]
+
+            closed_trades = [
+                trade for trade in all_trades
+                if trade["status"] == "CLOSED"
+            ]
+
+            cancelled_trades = [
+                trade for trade in all_trades
+                if trade["status"] == "CANCELLED"
+            ]
+
+            x1, x2, x3 = st.columns(3)
+
+            x1.metric("Active", len(active_trades))
+            x2.metric("Closed", len(closed_trades))
+            x3.metric("Cancelled", len(cancelled_trades))
+
+            st.divider()
+
+            if active_trades:
+
+                st.subheader("Open Positions")
+
+                for trade in active_trades:
+
+                    with st.container(border=True):
+
+                        st.write(
+                            f"**{trade['market']} - "
+                            f"{trade['direction']}**"
+                        )
+
+                        st.caption(
+                            f"Timeframe: {trade['timeframe']} "
+                            f"| ID: {trade['id']}"
+                        )
+
+                        p1, p2 = st.columns(2)
+
+                        p1.metric(
+                            "Entry",
+                            f"{trade['entry']:.5f}"
+                        )
+
+                        p2.metric(
+                            "Current Price",
+                            (
+                                f"{trade['last_price']:.5f}"
+                                if trade.get("last_price") is not None
+                                else "Waiting"
+                            )
+                        )
+
+                        p1, p2 = st.columns(2)
+
+                        p1.metric(
+                            "Stop Loss",
+                            f"{trade['sl']:.5f}"
+                        )
+
+                        p2.metric(
+                            "TP1",
+                            f"{trade['tp1']:.5f}"
+                        )
+
+                        p1, p2 = st.columns(2)
+
+                        p1.metric(
+                            "TP2",
+                            f"{trade['tp2']:.5f}"
+                        )
+
+                        p2.metric(
+                            "TP3",
+                            f"{trade['tp3']:.5f}"
+                        )
+
+                        st.success("Trade ACTIVE")
+
+                        if st.button(
+                            "Cancel This Trade",
+                            key=f"cancel_trade_{trade['id']}"
+                        ):
+
+                            cancel_confirmed_trade(
+                                trade["id"]
+                            )
+
+                            st.rerun()
+
+            else:
+
+                st.info("No active trades currently.")
+
+            # --------------------------------------------------
+            # TRADE HISTORY
+            # --------------------------------------------------
+
+            st.divider()
+
+            st.subheader("Trade History")
+
+            history_rows = []
+
+            for trade in all_trades:
+
+                history_rows.append({
+                    "Market": trade["market"],
+                    "Direction": trade["direction"],
+                    "Timeframe": trade["timeframe"],
+                    "Entry": trade["entry"],
+                    "Stop Loss": trade["sl"],
+                    "TP1": trade["tp1"],
+                    "TP2": trade["tp2"],
+                    "TP3": trade["tp3"],
+                    "Status": trade["status"],
+                    "Confirmed At": trade["confirmed_at"]
+                })
+
+            st.dataframe(
+                pd.DataFrame(history_rows),
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+
+            st.info(
+                "No confirmed trades yet. "
+                "Confirmed trades will appear here."
+            )
+
+        st.divider()
+
+        # ------------------------------------------------------
+        # CHART METRICS
+        # ------------------------------------------------------
 
         show_metrics(live_df)
 
@@ -2138,6 +2291,7 @@ elif st.session_state.nav_page == "Live Market":
 
         st.cache_data.clear()
         st.rerun()
+
 
 
 
