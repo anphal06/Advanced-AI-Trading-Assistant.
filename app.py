@@ -2094,7 +2094,7 @@ def run_multi_market_scanner(markets, timeframe, count):
 
 
 # ==============================================================
-# 14C. MULTI-MARKET NOTIFICATION ENGINE
+# 14C. HYBRID MULTI-MARKET NOTIFICATION ENGINE
 # ==============================================================
 
 def process_multi_market_notifications(
@@ -2105,16 +2105,34 @@ def process_multi_market_notifications(
     if "multi_market_signal_states" not in st.session_state:
         st.session_state.multi_market_signal_states = {}
 
+    states = st.session_state.multi_market_signal_states
+
     for market_symbol, result in scanner_results.items():
 
         signal = result.get("signal", "WAIT")
         setup = result.get("setup")
 
-        # SEND BUY / SELL ONLY
+        state_key = f"{market_symbol}_{timeframe}"
+
+        previous = states.get(state_key, {
+            "signal": "WAIT",
+            "ready": False
+        })
+
+        previous_signal = previous.get("signal", "WAIT")
+        previous_ready = previous.get("ready", False)
+
+        # Reset when signal returns to WAIT
         if signal not in ("BUY", "SELL"):
+
+            states[state_key] = {
+                "signal": "WAIT",
+                "ready": False
+            }
+
             continue
 
-        # REQUIRE COMPLETE SETUP
+        # Require complete trade setup
         if not isinstance(setup, dict):
             continue
 
@@ -2132,9 +2150,7 @@ def process_multi_market_notifications(
 
         try:
 
-            direction = setup["direction"]
-
-            if direction != signal:
+            if setup["direction"] != signal:
                 continue
 
             entry = float(setup["entry"])
@@ -2143,30 +2159,35 @@ def process_multi_market_notifications(
             tp2 = float(setup["tp2"])
             tp3 = float(setup["tp3"])
 
-            if not all(
-                pd.notna(value)
-                for value in [
-                    entry, stop_loss, tp1, tp2, tp3
-                ]
-            ):
+            values = [
+                entry,
+                stop_loss,
+                tp1,
+                tp2,
+                tp3
+            ]
+
+            if not all(pd.notna(value) for value in values):
+                continue
+
+            if signal == "BUY":
+                valid_levels = (
+                    stop_loss < entry < tp1 < tp2 < tp3
+                )
+            else:
+                valid_levels = (
+                    stop_loss > entry > tp1 > tp2 > tp3
+                )
+
+            if not valid_levels:
                 continue
 
         except (ValueError, TypeError):
             continue
 
-        # PREVENT DUPLICATE SIGNALS
-        state_key = f"{market_symbol}_{timeframe}"
+        # Hybrid readiness from AI engine
+        ready = bool(result.get("entry_ready", False))
 
-        previous = (
-            st.session_state.multi_market_signal_states.get(
-                state_key
-            )
-        )
-
-        if previous == signal:
-            continue
-
-        # ANALYSIS REASONS
         reasons = result.get("reasons", [])
 
         if isinstance(reasons, list):
@@ -2176,12 +2197,24 @@ def process_multi_market_notifications(
         else:
             reasons_text = str(reasons)
 
-        # TELEGRAM + WEBSITE NOTIFICATION
+        readiness_reasons = result.get(
+            "readiness_reasons", []
+        )
+
+        if isinstance(readiness_reasons, list):
+            readiness_text = "\n".join(
+                f"- {reason}" for reason in readiness_reasons
+            )
+        else:
+            readiness_text = str(readiness_reasons)
+
+        market_name = result.get("market", market_symbol)
+
         details = (
             f"Signal: {signal}\n"
-            f"Market: {result.get('market', market_symbol)}\n"
-            f"Confidence: {result.get('confidence', 0)}%\n"
-            f"Score: {result.get('score', 0)}\n"
+            f"Market: {market_name}\n"
+            f"Confidence Score: {result.get('confidence', 0)}%\n"
+            f"AI Score: {result.get('score', 0)}\n"
             f"Timeframe: {timeframe}\n\n"
 
             f"ENTRY: {entry:g}\n"
@@ -2193,16 +2226,62 @@ def process_multi_market_notifications(
             f"Analysis Reasons:\n{reasons_text}"
         )
 
-        dispatch_notification(
-            "MULTI-MARKET AI SIGNAL",
-            result.get("market", market_symbol),
-            timeframe,
-            details
-        )
+        signal_changed = signal != previous_signal
 
-        st.session_state.multi_market_signal_states[
-            state_key
-        ] = signal
+        # ------------------------------------------------------
+        # POTENTIAL SIGNAL
+        # ------------------------------------------------------
+
+        if signal_changed:
+
+            if ready:
+
+                details += (
+                    "\n\nENTRY CONFIRMATION:\n"
+                    + readiness_text
+                )
+
+                dispatch_notification(
+                    f"{signal} - ENTRY READY",
+                    market_name,
+                    timeframe,
+                    details
+                )
+
+            else:
+
+                dispatch_notification(
+                    f"{signal} POTENTIAL SIGNAL",
+                    market_name,
+                    timeframe,
+                    details
+                )
+
+        # ------------------------------------------------------
+        # ENTRY READY
+        # ------------------------------------------------------
+
+        elif ready and not previous_ready:
+
+            details += (
+                "\n\nENTRY CONFIRMATION:\n"
+                + readiness_text
+            )
+
+            dispatch_notification(
+                f"{signal} ENTRY READY",
+                market_name,
+                timeframe,
+                details
+            )
+
+        # Save state
+        states[state_key] = {
+            "signal": signal,
+            "ready": ready
+        }
+
+    st.session_state.multi_market_signal_states = states
 
 
 # ==============================================================
