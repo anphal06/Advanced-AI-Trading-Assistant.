@@ -1633,6 +1633,7 @@ def run_multi_market_scanner(markets, timeframe, count):
     return scanner_results
 
 
+
 # ==============================================================
 # 14C. MULTI-MARKET NOTIFICATION ENGINE
 # ==============================================================
@@ -1647,36 +1648,103 @@ def process_multi_market_notifications(
 
     for market_symbol, result in scanner_results.items():
 
-        signal = result["signal"]
+        signal = result.get("signal", "WAIT")
+        setup = result.get("setup")
 
+        # SEND BUY / SELL ONLY
         if signal not in ("BUY", "SELL"):
             continue
 
+        # REQUIRE COMPLETE SETUP
+        if not isinstance(setup, dict):
+            continue
+
+        required_fields = [
+            "direction",
+            "entry",
+            "stop_loss",
+            "tp1",
+            "tp2",
+            "tp3"
+        ]
+
+        if not all(field in setup for field in required_fields):
+            continue
+
+        try:
+
+            direction = setup["direction"]
+
+            if direction != signal:
+                continue
+
+            entry = float(setup["entry"])
+            stop_loss = float(setup["stop_loss"])
+            tp1 = float(setup["tp1"])
+            tp2 = float(setup["tp2"])
+            tp3 = float(setup["tp3"])
+
+            if not all(
+                pd.notna(value)
+                for value in [
+                    entry, stop_loss, tp1, tp2, tp3
+                ]
+            ):
+                continue
+
+        except (ValueError, TypeError):
+            continue
+
+        # PREVENT DUPLICATE SIGNALS
+        state_key = f"{market_symbol}_{timeframe}"
+
         previous = (
             st.session_state.multi_market_signal_states.get(
-                market_symbol
+                state_key
             )
         )
 
-        if previous != signal:
+        if previous == signal:
+            continue
 
-            details = (
-                f"Signal: {signal}\n"
-                f"Confidence: {result['confidence']}%\n"
-                f"Score: {result['score']}\n"
-                f"Timeframe: {timeframe}"
+        # ANALYSIS REASONS
+        reasons = result.get("reasons", [])
+
+        if isinstance(reasons, list):
+            reasons_text = "\n".join(
+                f"- {reason}" for reason in reasons
             )
+        else:
+            reasons_text = str(reasons)
 
-            dispatch_notification(
-                "MULTI-MARKET SIGNAL",
-                result["market"],
-                timeframe,
-                details
-            )
+        # TELEGRAM + WEBSITE NOTIFICATION
+        details = (
+            f"Signal: {signal}\n"
+            f"Market: {result.get('market', market_symbol)}\n"
+            f"Confidence: {result.get('confidence', 0)}%\n"
+            f"Score: {result.get('score', 0)}\n"
+            f"Timeframe: {timeframe}\n\n"
 
-            st.session_state.multi_market_signal_states[
-                market_symbol
-            ] = signal
+            f"ENTRY: {entry:g}\n"
+            f"STOP LOSS: {stop_loss:g}\n"
+            f"TP1: {tp1:g}\n"
+            f"TP2: {tp2:g}\n"
+            f"TP3: {tp3:g}\n\n"
+
+            f"Analysis Reasons:\n{reasons_text}"
+        )
+
+        dispatch_notification(
+            "MULTI-MARKET AI SIGNAL",
+            result.get("market", market_symbol),
+            timeframe,
+            details
+        )
+
+        st.session_state.multi_market_signal_states[
+            state_key
+        ] = signal
+
 
 # ==============================================================
 # 15. NAVIGATION
