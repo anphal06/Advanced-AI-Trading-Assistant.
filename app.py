@@ -651,7 +651,7 @@ def tradingview_chart(df, symbol, timeframe):
 
 
 # ==============================================================
-# 9. MARKET STRUCTURE
+# 9. MARKET STRUCTURE — HYBRID SMC
 # ==============================================================
 
 def market_structure(df):
@@ -659,23 +659,72 @@ def market_structure(df):
     if len(df) < 30:
         return {
             "Trend": "Insufficient data",
-            "Structure": "WAIT"
+            "Structure": "WAIT",
+            "Swing High": None,
+            "Swing Low": None,
+            "Equilibrium": None,
+            "Price Location": "Unknown"
         }
 
-    recent = df.tail(100)
+    recent = df.tail(150).reset_index(drop=True)
     last = recent.iloc[-1]
 
-    previous_high = recent["high"].iloc[:-10].max()
-    previous_low = recent["low"].iloc[:-10].min()
+    pivot_highs = []
+    pivot_lows = []
 
-    if last["close"] > previous_high:
-        structure = "Bullish BOS"
+    # Confirmed swing points
+    for i in range(2, len(recent) - 2):
 
-    elif last["close"] < previous_low:
-        structure = "Bearish BOS"
+        if (
+            recent["high"].iloc[i] >
+            recent["high"].iloc[i-1]
+            and recent["high"].iloc[i] >
+            recent["high"].iloc[i-2]
+            and recent["high"].iloc[i] >
+            recent["high"].iloc[i+1]
+            and recent["high"].iloc[i] >
+            recent["high"].iloc[i+2]
+        ):
+            pivot_highs.append(float(recent["high"].iloc[i]))
 
-    else:
-        structure = "Range / No confirmed BOS"
+        if (
+            recent["low"].iloc[i] <
+            recent["low"].iloc[i-1]
+            and recent["low"].iloc[i] <
+            recent["low"].iloc[i-2]
+            and recent["low"].iloc[i] <
+            recent["low"].iloc[i+1]
+            and recent["low"].iloc[i] <
+            recent["low"].iloc[i+2]
+        ):
+            pivot_lows.append(float(recent["low"].iloc[i]))
+
+    swing_high = (
+        pivot_highs[-1]
+        if pivot_highs
+        else float(recent["high"].iloc[:-2].max())
+    )
+
+    swing_low = (
+        pivot_lows[-1]
+        if pivot_lows
+        else float(recent["low"].iloc[:-2].min())
+    )
+
+    previous_high = (
+        pivot_highs[-2]
+        if len(pivot_highs) >= 2
+        else swing_high
+    )
+
+    previous_low = (
+        pivot_lows[-2]
+        if len(pivot_lows) >= 2
+        else swing_low
+    )
+
+    bullish_break = float(last["close"]) > swing_high
+    bearish_break = float(last["close"]) < swing_low
 
     trend = (
         "Bullish"
@@ -683,8 +732,27 @@ def market_structure(df):
         else "Bearish"
     )
 
-    dealing_high = recent["high"].max()
-    dealing_low = recent["low"].min()
+    if bullish_break:
+
+        structure = (
+            "Bullish CHoCH"
+            if trend == "Bearish"
+            else "Bullish BOS"
+        )
+
+    elif bearish_break:
+
+        structure = (
+            "Bearish CHoCH"
+            if trend == "Bullish"
+            else "Bearish BOS"
+        )
+
+    else:
+        structure = "Range / No confirmed BOS"
+
+    dealing_high = float(recent["high"].max())
+    dealing_low = float(recent["low"].min())
 
     midpoint = (dealing_high + dealing_low) / 2
 
@@ -697,15 +765,17 @@ def market_structure(df):
     return {
         "Trend": trend,
         "Structure": structure,
-        "Swing High": float(dealing_high),
-        "Swing Low": float(dealing_low),
-        "Equilibrium": float(midpoint),
+        "Swing High": swing_high,
+        "Swing Low": swing_low,
+        "Previous Swing High": previous_high,
+        "Previous Swing Low": previous_low,
+        "Equilibrium": midpoint,
         "Price Location": location
     }
 
 
 # ==============================================================
-# 10. LIQUIDITY
+# 10. LIQUIDITY ANALYSIS
 # ==============================================================
 
 def liquidity_analysis(df):
@@ -714,29 +784,52 @@ def liquidity_analysis(df):
         return {}
 
     recent = df.tail(100)
-
     last = recent.iloc[-1]
-    previous = recent.iloc[-2]
+
+    previous_candles = recent.iloc[-21:-1]
+
+    previous_high = float(
+        previous_candles["high"].max()
+    )
+
+    previous_low = float(
+        previous_candles["low"].min()
+    )
 
     sweep_high = (
-        last["high"] > previous["high"]
-        and last["close"] < previous["high"]
+        float(last["high"]) > previous_high
+        and float(last["close"]) < previous_high
     )
 
     sweep_low = (
-        last["low"] < previous["low"]
-        and last["close"] > previous["low"]
+        float(last["low"]) < previous_low
+        and float(last["close"]) > previous_low
     )
 
+    atr = float(last["ATR"]) if pd.notna(last["ATR"]) else 0
+
+    tolerance = max(atr * 0.15, 0.0000001)
+
+    highs = recent["high"].tail(30)
+    lows = recent["low"].tail(30)
+
+    equal_highs = (
+        (highs - highs.max()).abs() <= tolerance
+    ).sum() >= 2
+
+    equal_lows = (
+        (lows - lows.min()).abs() <= tolerance
+    ).sum() >= 2
+
     return {
-        "Buy-Side Liquidity": float(recent["high"].max()),
-        "Sell-Side Liquidity": float(recent["low"].min()),
-        "Potential Equal Highs": float(
-            recent["high"].tail(20).max()
+        "Buy-Side Liquidity": float(
+            recent["high"].max()
         ),
-        "Potential Equal Lows": float(
-            recent["low"].tail(20).min()
+        "Sell-Side Liquidity": float(
+            recent["low"].min()
         ),
+        "Potential Equal Highs": bool(equal_highs),
+        "Potential Equal Lows": bool(equal_lows),
         "Possible High Sweep": bool(sweep_high),
         "Possible Low Sweep": bool(sweep_low)
     }
@@ -750,32 +843,40 @@ def detect_fvg(df):
 
     gaps = []
 
+    if len(df) < 3:
+        return gaps
+
     for i in range(2, len(df)):
 
         first = df.iloc[i - 2]
+        middle = df.iloc[i - 1]
         third = df.iloc[i]
 
-        if first["high"] < third["low"]:
+        # Bullish FVG
+        if float(first["high"]) < float(third["low"]):
 
             gaps.append({
                 "Type": "Bullish FVG",
-                "Lower": first["high"],
-                "Upper": third["low"]
+                "Lower": float(first["high"]),
+                "Upper": float(third["low"]),
+                "Index": i
             })
 
-        elif first["low"] > third["high"]:
+        # Bearish FVG
+        elif float(first["low"]) > float(third["high"]):
 
             gaps.append({
                 "Type": "Bearish FVG",
-                "Lower": third["high"],
-                "Upper": first["low"]
+                "Lower": float(third["high"]),
+                "Upper": float(first["low"]),
+                "Index": i
             })
 
     return gaps[-20:]
 
 
 # ==============================================================
-# 12. CANDLE ANALYSIS
+# 12. CANDLE ANALYSIS + DISPLACEMENT
 # ==============================================================
 
 def candle_analysis(df):
@@ -786,61 +887,123 @@ def candle_analysis(df):
     candle = df.iloc[-1]
     previous = df.iloc[-2]
 
-    body = abs(candle["close"] - candle["open"])
-    full_range = candle["high"] - candle["low"]
+    body = abs(
+        float(candle["close"]) -
+        float(candle["open"])
+    )
+
+    full_range = (
+        float(candle["high"]) -
+        float(candle["low"])
+    )
 
     upper_wick = (
-        candle["high"] - max(
-            candle["open"],
-            candle["close"]
+        float(candle["high"]) -
+        max(
+            float(candle["open"]),
+            float(candle["close"])
         )
     )
 
     lower_wick = (
         min(
-            candle["open"],
-            candle["close"]
-        ) - candle["low"]
+            float(candle["open"]),
+            float(candle["close"])
+        ) -
+        float(candle["low"])
     )
 
-    if full_range == 0:
+    if full_range <= 0:
         return "Neutral"
 
     if body / full_range < 0.1:
         return "Doji"
 
-    if lower_wick > body * 2:
+    if (
+        lower_wick > body * 2
+        and float(candle["close"]) > float(candle["open"])
+    ):
         return "Bullish Rejection / Hammer"
 
-    if upper_wick > body * 2:
+    if (
+        upper_wick > body * 2
+        and float(candle["close"]) < float(candle["open"])
+    ):
         return "Bearish Rejection"
 
     if (
-        candle["close"] > candle["open"]
-        and previous["close"] < previous["open"]
-        and candle["close"] > previous["open"]
-        and candle["open"] < previous["close"]
+        float(candle["close"]) > float(candle["open"])
+        and float(previous["close"]) < float(previous["open"])
+        and float(candle["close"]) > float(previous["open"])
+        and float(candle["open"]) < float(previous["close"])
     ):
         return "Bullish Engulfing"
 
     if (
-        candle["close"] < candle["open"]
-        and previous["close"] > previous["open"]
-        and candle["close"] < previous["open"]
-        and candle["open"] > previous["close"]
+        float(candle["close"]) < float(candle["open"])
+        and float(previous["close"]) > float(previous["open"])
+        and float(candle["close"]) < float(previous["open"])
+        and float(candle["open"]) > float(previous["close"])
     ):
         return "Bearish Engulfing"
 
-    return (
-        "Bullish Candle"
-        if candle["close"] > candle["open"]
-        else "Bearish Candle"
+    if float(candle["close"]) > float(candle["open"]):
+        return "Bullish Candle"
+
+    return "Bearish Candle"
+
+
+def detect_displacement(df):
+
+    if len(df) < 25:
+        return "Insufficient data"
+
+    last = df.iloc[-1]
+
+    candle_range = (
+        float(last["high"]) -
+        float(last["low"])
     )
 
+    candle_body = abs(
+        float(last["close"]) -
+        float(last["open"])
+    )
+
+    average_body = (
+        df["close"].sub(df["open"]).abs()
+        .iloc[-21:-1].mean()
+    )
+
+    atr = float(last["ATR"])
+
+    if (
+        pd.isna(average_body)
+        or pd.isna(atr)
+        or average_body <= 0
+        or atr <= 0
+    ):
+        return "No confirmed displacement"
+
+    strong_move = (
+        candle_body >= average_body * 1.5
+        and candle_range >= atr * 1.2
+    )
+
+    if not strong_move:
+        return "No confirmed displacement"
+
+    if last["close"] > last["open"]:
+        return "Bullish Displacement"
+
+    if last["close"] < last["open"]:
+        return "Bearish Displacement"
+
+    return "No confirmed displacement"
 
 
 # ==============================================================
-# 13. ADVANCED AI SIGNAL + TRADE SETUP ENGINE
+# 13. ADVANCED HYBRID AI SIGNAL + TRADE SETUP ENGINE
 # ==============================================================
 
 def estimate_setup_time(df, target_distance, timeframe):
@@ -855,7 +1018,6 @@ def estimate_setup_time(df, target_distance, timeframe):
     if pd.isna(average_range) or average_range <= 0:
         return "Unable to estimate"
 
-    # Conservative estimated movement per candle
     expected_movement = average_range * 0.5
 
     estimated_bars = max(
@@ -863,7 +1025,10 @@ def estimate_setup_time(df, target_distance, timeframe):
         target_distance / expected_movement
     )
 
-    timeframe_seconds = TIMEFRAMES[timeframe]
+    timeframe_seconds = TIMEFRAMES.get(timeframe)
+
+    if not timeframe_seconds:
+        return "Unable to estimate"
 
     estimated_minutes = (
         estimated_bars * timeframe_seconds / 60
@@ -901,7 +1066,6 @@ def build_trade_setup(df, signal, timeframe):
         return None
 
     recent = df.tail(20)
-
     buffer = atr * 0.2
 
     if signal == "BUY":
@@ -911,7 +1075,7 @@ def build_trade_setup(df, signal, timeframe):
         sl = swing_low - buffer
 
         if sl >= entry:
-            sl = entry - (atr * 1.2)
+            sl = entry - atr * 1.2
 
         risk_distance = entry - sl
 
@@ -926,13 +1090,26 @@ def build_trade_setup(df, signal, timeframe):
         sl = swing_high + buffer
 
         if sl <= entry:
-            sl = entry + (atr * 1.2)
+            sl = entry + atr * 1.2
 
         risk_distance = sl - entry
 
         tp1 = entry - risk_distance
         tp2 = entry - risk_distance * 2
         tp3 = entry - risk_distance * 3
+
+    values = [entry, sl, tp1, tp2, tp3]
+
+    if not all(pd.notna(value) for value in values):
+        return None
+
+    if signal == "BUY":
+        valid = sl < entry < tp1 < tp2 < tp3
+    else:
+        valid = sl > entry > tp1 > tp2 > tp3
+
+    if not valid:
+        return None
 
     estimated_time = estimate_setup_time(
         df,
@@ -953,6 +1130,144 @@ def build_trade_setup(df, signal, timeframe):
     }
 
 
+# ==============================================================
+# HYBRID ENTRY READINESS
+# ==============================================================
+
+def evaluate_hybrid_entry_readiness(
+    df,
+    signal,
+    structure,
+    liquidity,
+    fvg_list,
+    candle,
+    displacement
+):
+
+    if signal not in ["BUY", "SELL"]:
+        return False, ["No potential BUY/SELL signal"]
+
+    confirmations = []
+    reasons = []
+
+    bullish = signal == "BUY"
+
+    # Candle confirmation
+    if bullish:
+        candle_confirmed = candle in [
+            "Bullish Rejection / Hammer",
+            "Bullish Engulfing"
+        ]
+    else:
+        candle_confirmed = candle in [
+            "Bearish Rejection",
+            "Bearish Engulfing"
+        ]
+
+    if candle_confirmed:
+        confirmations.append("Candle confirmation")
+        reasons.append("Candle confirmation passed")
+
+    # Structure confirmation
+    structure_text = structure.get("Structure", "")
+
+    if bullish:
+        structure_confirmed = structure_text in [
+            "Bullish BOS",
+            "Bullish CHoCH"
+        ]
+    else:
+        structure_confirmed = structure_text in [
+            "Bearish BOS",
+            "Bearish CHoCH"
+        ]
+
+    if structure_confirmed:
+        confirmations.append("Market structure")
+        reasons.append("BOS/CHoCH confirmation passed")
+
+    # Liquidity sweep
+    if bullish:
+        sweep_confirmed = liquidity.get(
+            "Possible Low Sweep", False
+        )
+    else:
+        sweep_confirmed = liquidity.get(
+            "Possible High Sweep", False
+        )
+
+    if sweep_confirmed:
+        confirmations.append("Liquidity sweep")
+        reasons.append("Liquidity sweep detected")
+
+    # Displacement
+    expected_displacement = (
+        "Bullish Displacement"
+        if bullish
+        else "Bearish Displacement"
+    )
+
+    displacement_confirmed = (
+        displacement == expected_displacement
+    )
+
+    if displacement_confirmed:
+        confirmations.append("Displacement")
+        reasons.append("Displacement detected")
+
+    # FVG retest
+    last = df.iloc[-1]
+
+    price_low = float(last["low"])
+    price_high = float(last["high"])
+
+    fvg_retest = False
+
+    for gap in fvg_list[-10:]:
+
+        if bullish and gap["Type"] != "Bullish FVG":
+            continue
+
+        if not bullish and gap["Type"] != "Bearish FVG":
+            continue
+
+        if gap["Index"] >= len(df) - 1:
+            continue
+
+        if (
+            price_low <= gap["Upper"]
+            and price_high >= gap["Lower"]
+        ):
+            fvg_retest = True
+            break
+
+    if fvg_retest:
+        confirmations.append("FVG retest")
+        reasons.append("Price retested an FVG zone")
+
+    # Entry needs candle confirmation and at least
+    # two additional SMC/technical confirmations.
+    extra_confirmations = len(confirmations) - (
+        1 if candle_confirmed else 0
+    )
+
+    ready = (
+        candle_confirmed
+        and extra_confirmations >= 2
+    )
+
+    if not ready:
+        reasons.append(
+            "Waiting for additional confirmation"
+        )
+
+    return ready, reasons
+
+
+# ==============================================================
+# MAIN AI SIGNAL ENGINE
+# ==============================================================
+
 def ai_signal(df, timeframe):
 
     if len(df) < 200:
@@ -964,13 +1279,19 @@ def ai_signal(df, timeframe):
             "reasons": [
                 "Insufficient historical candles"
             ],
-            "setup": None
+            "setup": None,
+            "entry_ready": False,
+            "readiness_reasons": []
         }
 
     last = df.iloc[-1]
 
     score = 0
     reasons = []
+
+    # ----------------------------------------------------------
+    # 1. EMA TREND
+    # ----------------------------------------------------------
 
     if last["EMA20"] > last["EMA50"]:
         score += 1
@@ -979,6 +1300,10 @@ def ai_signal(df, timeframe):
         score -= 1
         reasons.append("EMA20 below EMA50")
 
+    # ----------------------------------------------------------
+    # 2. EMA200
+    # ----------------------------------------------------------
+
     if last["close"] > last["EMA200"]:
         score += 1
         reasons.append("Price above EMA200")
@@ -986,36 +1311,135 @@ def ai_signal(df, timeframe):
         score -= 1
         reasons.append("Price below EMA200")
 
+    # ----------------------------------------------------------
+    # 3. RSI
+    # ----------------------------------------------------------
+
     if 50 < last["RSI"] < 70:
         score += 1
-        reasons.append("RSI bullish")
+        reasons.append("RSI bullish momentum")
 
     elif 30 < last["RSI"] < 50:
         score -= 1
-        reasons.append("RSI bearish")
+        reasons.append("RSI bearish momentum")
+
+    elif last["RSI"] >= 70:
+        reasons.append("RSI overbought: caution")
+
+    elif last["RSI"] <= 30:
+        reasons.append("RSI oversold: caution")
+
+    # ----------------------------------------------------------
+    # 4. MARKET STRUCTURE
+    # ----------------------------------------------------------
 
     structure = market_structure(df)
 
-    if structure["Trend"] == "Bullish":
-        score += 1
-        reasons.append("Bullish market structure")
-    else:
-        score -= 1
-        reasons.append("Bearish market structure")
+    structure_text = structure.get("Structure", "")
 
-    if score >= 3:
+    if structure_text in [
+        "Bullish BOS",
+        "Bullish CHoCH"
+    ]:
+        score += 2
+        reasons.append(structure_text)
+
+    elif structure_text in [
+        "Bearish BOS",
+        "Bearish CHoCH"
+    ]:
+        score -= 2
+        reasons.append(structure_text)
+
+    else:
+        reasons.append("No confirmed BOS/CHoCH")
+
+    # ----------------------------------------------------------
+    # 5. LIQUIDITY
+    # ----------------------------------------------------------
+
+    liquidity = liquidity_analysis(df)
+
+    if liquidity.get("Possible Low Sweep", False):
+        score += 2
+        reasons.append("Possible sell-side liquidity sweep")
+
+    if liquidity.get("Possible High Sweep", False):
+        score -= 2
+        reasons.append("Possible buy-side liquidity sweep")
+
+    # ----------------------------------------------------------
+    # 6. CANDLE CONFIRMATION
+    # ----------------------------------------------------------
+
+    candle = candle_analysis(df)
+
+    if candle in [
+        "Bullish Rejection / Hammer",
+        "Bullish Engulfing"
+    ]:
+        score += 1
+        reasons.append(candle)
+
+    elif candle in [
+        "Bearish Rejection",
+        "Bearish Engulfing"
+    ]:
+        score -= 1
+        reasons.append(candle)
+
+    # ----------------------------------------------------------
+    # 7. DISPLACEMENT
+    # ----------------------------------------------------------
+
+    displacement = detect_displacement(df)
+
+    if displacement == "Bullish Displacement":
+        score += 1
+        reasons.append(displacement)
+
+    elif displacement == "Bearish Displacement":
+        score -= 1
+        reasons.append(displacement)
+
+    # ----------------------------------------------------------
+    # 8. FVG
+    # ----------------------------------------------------------
+
+    fvg_list = detect_fvg(df)
+
+    if fvg_list:
+
+        latest_fvg = fvg_list[-1]
+
+        reasons.append(
+            f"Latest zone: {latest_fvg['Type']}"
+        )
+
+    # ----------------------------------------------------------
+    # 9. POTENTIAL SIGNAL
+    # ----------------------------------------------------------
+
+    if score >= 4:
         signal = "BUY"
 
-    elif score <= -3:
+    elif score <= -4:
         signal = "SELL"
 
     else:
         signal = "WAIT"
 
     confidence = min(
-        95,
-        abs(score) * 20 + 15
-    )
+        90,
+        int(abs(score) * 10 + 20)
+    ) if signal != "WAIT" else 0
+
+    # Confidence is a rule-based score, not a
+    # statistically calibrated probability.
+
+    # ----------------------------------------------------------
+    # 10. TRADE SETUP
+    # ----------------------------------------------------------
 
     setup = build_trade_setup(
         df,
@@ -1029,15 +1453,38 @@ def ai_signal(df, timeframe):
         confidence = 0
 
         reasons.append(
-            "Setup unavailable: ATR or price data invalid"
+            "Setup unavailable: invalid price or ATR"
         )
+
+    # ----------------------------------------------------------
+    # 11. ENTRY READINESS
+    # ----------------------------------------------------------
+
+    entry_ready, readiness_reasons = (
+        evaluate_hybrid_entry_readiness(
+            df,
+            signal,
+            structure,
+            liquidity,
+            fvg_list,
+            candle,
+            displacement
+        )
+    )
 
     return {
         "signal": signal,
         "confidence": confidence,
         "score": score,
         "reasons": reasons,
-        "setup": setup
+        "setup": setup,
+        "entry_ready": entry_ready,
+        "readiness_reasons": readiness_reasons,
+        "structure": structure,
+        "liquidity": liquidity,
+        "candle": candle,
+        "displacement": displacement,
+        "fvg": fvg_list
     }
 
 
