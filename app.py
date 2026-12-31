@@ -2279,7 +2279,6 @@ elif st.session_state.nav_page == "Settings":
     st.title("Application Settings")
 
     st.success("Data Provider: Deriv")
-
     st.info("Trading Mode: Manual Confirmation")
 
     st.write("Chart: TradingView Lightweight Charts")
@@ -2317,12 +2316,12 @@ elif st.session_state.nav_page == "Settings":
     )
 
     if st.button("Refresh Deriv Symbols"):
-
         st.cache_data.clear()
         st.rerun()
 
-
     st.divider()
+
+    # TELEGRAM NOTIFICATION CENTER
 
     st.subheader("Notification Center")
 
@@ -2336,6 +2335,56 @@ elif st.session_state.nav_page == "Settings":
         "require valid bot credentials in Streamlit Secrets."
     )
 
+    st.divider()
+
+    st.subheader("Telegram Connection Test")
+
+    token = st.secrets.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = st.secrets.get("TELEGRAM_CHAT_ID", "")
+
+    if token and chat_id:
+
+        st.success("Telegram credentials detected.")
+
+        if st.button("Send Test Telegram Notification"):
+
+            test_message = (
+                "🚀 ADVANCED AI TRADING ASSISTANT\n\n"
+                "✅ Telegram connection test successful!\n"
+                "Your trading notification system is connected.\n\n"
+                "Future alerts:\n"
+                "• BUY / SELL\n"
+                "• ENTRY READY\n"
+                "• TP1 / TP2 / TP3\n"
+                "• STOP LOSS\n\n"
+                "Trading mode: Manual Confirmation"
+            )
+
+            try:
+
+                send_telegram_alert(test_message)
+
+                st.success(
+                    "Test notification request completed. "
+                    "Check your Telegram bot."
+                )
+
+            except Exception as e:
+
+                st.error("Telegram test failed.")
+                st.code(str(e))
+
+    else:
+
+        st.warning(
+            "Telegram credentials not detected. "
+            "Check Streamlit Secrets."
+        )
+
+    st.divider()
+
+    st.subheader("Notification History")
+
     history = st.session_state.notification_history
 
     if history:
@@ -2346,7 +2395,9 @@ elif st.session_state.nav_page == "Settings":
         )
 
     else:
+
         st.info("No notifications received yet.")
+
 
 # ==============================================================
 # 26. FOOTER
