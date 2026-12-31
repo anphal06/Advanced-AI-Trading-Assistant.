@@ -1729,7 +1729,7 @@ elif st.session_state.nav_page == "AI Analysis":
 
     else:
 
-                result = ai_signal(df, timeframe)
+        result = ai_signal(df, timeframe)
 
         process_signal_notifications(
             df,
@@ -1775,46 +1775,20 @@ elif st.session_state.nav_page == "AI Analysis":
                 "Confirm the setup before trading."
             )
 
-            st.write(
-                f"**Direction:** {setup['direction']}"
-            )
-
-            st.write(
-                f"**Market:** {selected_name}"
-            )
-
-            st.write(
-                f"**Timeframe:** {timeframe}"
-            )
+            st.write(f"**Direction:** {setup['direction']}")
+            st.write(f"**Market:** {selected_name}")
+            st.write(f"**Timeframe:** {timeframe}")
 
             x1, x2 = st.columns(2)
 
-            x1.metric(
-                "Entry",
-                f"{setup['entry']:.5f}"
-            )
-
-            x2.metric(
-                "Stop Loss",
-                f"{setup['stop_loss']:.5f}"
-            )
+            x1.metric("Entry", f"{setup['entry']:.5f}")
+            x2.metric("Stop Loss", f"{setup['stop_loss']:.5f}")
 
             x1, x2, x3 = st.columns(3)
 
-            x1.metric(
-                "TP1 - 1:1",
-                f"{setup['tp1']:.5f}"
-            )
-
-            x2.metric(
-                "TP2 - 1:2",
-                f"{setup['tp2']:.5f}"
-            )
-
-            x3.metric(
-                "TP3 - 1:3",
-                f"{setup['tp3']:.5f}"
-            )
+            x1.metric("TP1 - 1:1", f"{setup['tp1']:.5f}")
+            x2.metric("TP2 - 1:2", f"{setup['tp2']:.5f}")
+            x3.metric("TP3 - 1:3", f"{setup['tp3']:.5f}")
 
             st.info(
                 "Estimated time to TP2: "
