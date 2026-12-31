@@ -1482,8 +1482,9 @@ st.session_state.nav_page = st.sidebar.radio(
 st.sidebar.divider()
 
 
+
 # ==============================================================
-# 16. DERIV SYMBOL SELECTION
+# 16. DERIV SYMBOL SELECTION + MULTI-MARKET SCANNER
 # ==============================================================
 
 with st.spinner("Connecting to Deriv..."):
@@ -1516,6 +1517,10 @@ if not symbols:
 
 st.sidebar.success("Deriv Connected")
 
+# --------------------------------------------------------------
+# MAIN CHART MARKET SELECTION
+# --------------------------------------------------------------
+
 symbol_names = list(symbols.keys())
 
 if st.session_state.selected_symbol not in symbols.values():
@@ -1533,7 +1538,7 @@ if st.session_state.selected_symbol not in symbols.values():
 
 
 selected_name = st.sidebar.selectbox(
-    "Market",
+    "Market - Chart",
     symbol_names,
     index=next(
         i for i, name in enumerate(symbol_names)
@@ -1545,6 +1550,67 @@ symbol = symbols[selected_name]
 
 st.session_state.selected_symbol = symbol
 
+
+# --------------------------------------------------------------
+# MULTI-MARKET SCANNER SELECTION
+# --------------------------------------------------------------
+
+st.sidebar.divider()
+
+st.sidebar.subheader("AI Multi-Market Scanner")
+
+scanner_symbols, scanner_error = get_scanner_symbols()
+
+if scanner_symbols:
+
+    scanner_options = list(scanner_symbols.keys())
+
+    if "scanner_markets" not in st.session_state:
+
+        st.session_state.scanner_markets = scanner_options.copy()
+
+    else:
+
+        st.session_state.scanner_markets = [
+            name
+            for name in st.session_state.scanner_markets
+            if name in scanner_symbols
+        ]
+
+    if not st.session_state.scanner_markets:
+
+        st.session_state.scanner_markets = scanner_options.copy()
+
+    selected_scanner_names = st.sidebar.multiselect(
+        "Markets to Monitor",
+        options=scanner_options,
+        key="scanner_markets"
+    )
+
+    selected_scanner_symbols = {
+        name: scanner_symbols[name]
+        for name in selected_scanner_names
+    }
+
+    st.sidebar.caption(
+        f"{len(selected_scanner_symbols)} markets selected "
+        "for scanner monitoring."
+    )
+
+else:
+
+    selected_scanner_symbols = {}
+
+    st.sidebar.warning(
+        "Scanner markets unavailable. "
+        + str(scanner_error)
+    )
+
+
+# --------------------------------------------------------------
+# TIMEFRAME
+# --------------------------------------------------------------
+
 timeframe = st.sidebar.selectbox(
     "Timeframe",
     list(TIMEFRAMES.keys()),
@@ -1555,6 +1621,11 @@ timeframe = st.sidebar.selectbox(
 
 st.session_state.timeframe = timeframe
 
+
+# --------------------------------------------------------------
+# HISTORICAL CANDLES
+# --------------------------------------------------------------
+
 count = st.sidebar.select_slider(
     "Historical Candles",
     options=[100, 200, 300, 500, 1000, 1500, 2000],
@@ -1562,6 +1633,7 @@ count = st.sidebar.select_slider(
 )
 
 st.session_state.candle_count = count
+
 
 
 # ==============================================================
