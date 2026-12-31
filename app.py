@@ -15,6 +15,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import websocket
 
+import urllib.parse
+import urllib.request
 
 # ==============================================================
 # 1. CONFIGURATION
@@ -95,8 +97,12 @@ defaults = {
     "timeframe": "M5",
     "candle_count": 500,
     "deriv_connection_error": None,
-    "deriv_data_error": None
-}
+    "deriv_data_error": None,
+    "confirmed_trade": None,
+    "trade_alerts_sent": [],
+    "notification_history": [],
+    "telegram_enabled": True,
+    "signal_notification_states": {}}
 
 for key, value in defaults.items():
     if key not in st.session_state:
@@ -995,6 +1001,404 @@ def ai_signal(df, timeframe):
 
 
 # ==============================================================
+# 13B. ADVANCED SIGNAL + ENTRY READY NOTIFICATION ENGINE
+# WEBSITE + TELEGRAM + DUPLICATE PROTECTION
+# ==============================================================
+
+def send_telegram_alert(message):
+
+    try:
+        token = st.secrets.get("TELEGRAM_BOT_TOKEN", "")
+        chat_id = st.secrets.get("TELEGRAM_CHAT_ID", "")
+
+        if not token or not chat_id:
+            return False, "Telegram credentials not configured."
+
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+        data = urllib.parse.urlencode({
+            "chat_id": chat_id,
+            "text": message
+        }).encode("utf-8")
+
+        request = urllib.request.Request(
+            url,
+            data=data,
+            method="POST"
+        )
+
+        with urllib.request.urlopen(request, timeout=10) as response:
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        return bool(result.get("ok")), "Telegram request completed."
+
+    except Exception as error:
+        return False, str(error)
+
+
+def dispatch_notification(event, market, timeframe, details):
+
+    message = (
+        "ADVANCED AI TRADING ASSISTANT\n"
+        f"ALERT: {event}\n"
+        f"Market: {market}\n"
+        f"Timeframe: {timeframe}\n"
+        f"{details}\n"
+        f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    )
+
+    # Website notification
+    st.toast(event, icon="🔔")
+
+    # Save notification history
+    if "notification_history" not in st.session_state:
+        st.session_state.notification_history = []
+
+    st.session_state.notification_history.insert(0, {
+        "Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Market": market,
+        "Timeframe": timeframe,
+        "Event": event,
+        "Details": details
+    })
+
+    # Telegram notification
+    telegram_status = "Not sent"
+
+    if st.session_state.get("telegram_enabled", True):
+
+        success, response = send_telegram_alert(message)
+
+        telegram_status = (
+            "Sent" if success else f"Failed: {response}"
+        )
+
+    return telegram_status
+
+
+def evaluate_entry_readiness(df, result):
+
+    if df.empty or result["signal"] not in ["BUY", "SELL"]:
+        return False, ["No directional signal"]
+
+    setup = result.get("setup")
+
+    if not setup:
+        return False, ["Trade setup unavailable"]
+
+    structure = market_structure(df)
+    liquidity = liquidity_analysis(df)
+    candle = candle_analysis(df)
+
+    direction = result["signal"]
+
+    if direction == "BUY":
+
+        candle_confirmed = candle in [
+            "Bullish Rejection / Hammer",
+            "Bullish Engulfing"
+        ]
+
+        structure_confirmed = (
+            structure.get("Structure") == "Bullish BOS"
+        )
+
+        sweep_confirmed = liquidity.get(
+            "Possible Low Sweep", False
+        )
+
+        direction_confirmed = (
+            structure_confirmed or sweep_confirmed
+        )
+
+    else:
+
+        candle_confirmed = candle in [
+            "Bearish Rejection",
+            "Bearish Engulfing"
+        ]
+
+        structure_confirmed = (
+            structure.get("Structure") == "Bearish BOS"
+        )
+
+        sweep_confirmed = liquidity.get(
+            "Possible High Sweep", False
+        )
+
+        direction_confirmed = (
+            structure_confirmed or sweep_confirmed
+        )
+
+    reasons = []
+
+    if candle_confirmed:
+        reasons.append(f"Candle confirmation: {candle}")
+
+    if structure_confirmed:
+        reasons.append("Directional BOS confirmed")
+
+    if sweep_confirmed:
+        reasons.append("Possible liquidity sweep detected")
+
+    ready = candle_confirmed and direction_confirmed
+
+    if not ready:
+        reasons.append(
+            "Waiting for candle confirmation and BOS or liquidity sweep"
+        )
+
+    return ready, reasons
+
+
+def process_signal_notifications(df, result, market, timeframe):
+
+    if df.empty:
+        return
+
+    signal = result.get("signal", "WAIT")
+
+    ready, readiness_reasons = evaluate_entry_readiness(
+        df,
+        result
+    )
+
+    state_key = f"{market}_{timeframe}"
+
+    if "signal_notification_states" not in st.session_state:
+        st.session_state.signal_notification_states = {}
+
+    states = st.session_state.signal_notification_states
+
+    previous = states.get(state_key, {
+        "signal": "WAIT",
+        "ready": False
+    })
+
+    previous_signal = previous["signal"]
+    previous_ready = previous["ready"]
+
+    setup = result.get("setup")
+
+    details = (
+        f"Signal: {signal}\n"
+        f"Confidence: {result.get('confidence', 0)}%\n"
+    )
+
+    if setup:
+
+        details += (
+            f"Entry: {setup['entry']:.5f}\n"
+            f"Stop Loss: {setup['stop_loss']:.5f}\n"
+            f"TP1: {setup['tp1']:.5f}\n"
+            f"TP2: {setup['tp2']:.5f}\n"
+            f"TP3: {setup['tp3']:.5f}\n"
+            f"Estimated time to TP2: {setup['estimated_time']}\n"
+        )
+
+    # ----------------------------------------------------------
+    # SIGNAL ALERT
+    # Notify when signal changes to BUY or SELL.
+    # If it is already READY, combine both alerts.
+    # ----------------------------------------------------------
+
+    signal_changed = (
+        signal in ["BUY", "SELL"]
+        and signal != previous_signal
+    )
+
+    if signal_changed:
+
+        if ready:
+            event = f"{signal} SIGNAL - ENTRY READY"
+        else:
+            event = f"{signal} SIGNAL"
+
+        dispatch_notification(
+            event,
+            market,
+            timeframe,
+            details
+        )
+
+    # ----------------------------------------------------------
+    # WAIT -> READY ALERT
+    # Notify once when readiness changes from False to True.
+    # Avoid duplicate READY alert if the signal alert above
+    # already included ENTRY READY.
+    # ----------------------------------------------------------
+
+    elif ready and not previous_ready:
+
+        details += (
+            "Entry confirmation conditions:\n"
+            + "\n".join(readiness_reasons)
+        )
+
+        dispatch_notification(
+            f"{signal} ENTRY READY",
+            market,
+            timeframe,
+            details
+        )
+
+    # Save latest state for duplicate protection
+    states[state_key] = {
+        "signal": signal,
+        "ready": ready
+    }
+
+    st.session_state.signal_notification_states = states
+
+    return ready, readiness_reasons
+
+
+# ==============================================================
+# 13C. CONFIRMED TRADE MONITORING
+# ==============================================================
+
+def monitor_confirmed_trade(df):
+
+    trade = st.session_state.get("confirmed_trade")
+
+    if not trade or trade["status"] != "ACTIVE" or df.empty:
+        return
+
+    price = float(df.iloc[-1]["close"])
+
+    direction = trade["direction"]
+
+    if direction == "BUY":
+
+        if price <= trade["sl"]:
+            event = "STOP LOSS HIT"
+
+        elif price >= trade["tp3"]:
+            event = "TP3 HIT"
+
+        elif price >= trade["tp2"]:
+            event = "TP2 HIT"
+
+        elif price >= trade["tp1"]:
+            event = "TP1 HIT"
+
+        else:
+            event = None
+
+    else:
+
+        if price >= trade["sl"]:
+            event = "STOP LOSS HIT"
+
+        elif price <= trade["tp3"]:
+            event = "TP3 HIT"
+
+        elif price <= trade["tp2"]:
+            event = "TP2 HIT"
+
+        elif price <= trade["tp1"]:
+            event = "TP1 HIT"
+
+        else:
+            event = None
+
+    if event:
+
+        alert_key = f"{trade['id']}_{event}"
+
+        if alert_key not in st.session_state.trade_alerts_sent:
+
+            details = (
+                f"Direction: {direction}\n"
+                f"Entry: {trade['entry']:.5f}\n"
+                f"Current price: {price:.5f}\n"
+                f"SL: {trade['sl']:.5f}\n"
+                f"TP1: {trade['tp1']:.5f}\n"
+                f"TP2: {trade['tp2']:.5f}\n"
+                f"TP3: {trade['tp3']:.5f}"
+            )
+
+            dispatch_notification(
+                event,
+                trade["market"],
+                trade["timeframe"],
+                details
+            )
+
+            st.session_state.trade_alerts_sent.append(
+                alert_key
+            )
+
+        if event in ["STOP LOSS HIT", "TP3 HIT"]:
+            trade["status"] = "CLOSED"
+
+        st.session_state.confirmed_trade = trade
+
+
+def confirm_trade_setup(setup, market, timeframe):
+
+    if not setup:
+        return False
+
+    trade_id = (
+        f"{market}_{timeframe}_"
+        f"{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    )
+
+    trade = {
+        "id": trade_id,
+        "market": market,
+        "timeframe": timeframe,
+        "direction": setup["direction"],
+        "entry": float(setup["entry"]),
+        "sl": float(setup["stop_loss"]),
+        "tp1": float(setup["tp1"]),
+        "tp2": float(setup["tp2"]),
+        "tp3": float(setup["tp3"]),
+        "status": "ACTIVE",
+        "confirmed_at": datetime.now().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    }
+
+    st.session_state.confirmed_trade = trade
+
+    dispatch_notification(
+        "ENTRY CONFIRMED",
+        market,
+        timeframe,
+        f"Direction: {trade['direction']}\n"
+        f"Entry: {trade['entry']:.5f}\n"
+        f"SL: {trade['sl']:.5f}\n"
+        f"TP1: {trade['tp1']:.5f}\n"
+        f"TP2: {trade['tp2']:.5f}\n"
+        f"TP3: {trade['tp3']:.5f}"
+    )
+
+    return True
+
+
+def cancel_confirmed_trade():
+
+    trade = st.session_state.get("confirmed_trade")
+
+    if trade and trade["status"] == "ACTIVE":
+
+        trade["status"] = "CANCELLED"
+
+        st.session_state.confirmed_trade = trade
+
+        dispatch_notification(
+            "TRADE CANCELLED",
+            trade["market"],
+            trade["timeframe"],
+            f"Direction: {trade['direction']}\n"
+            f"Entry: {trade['entry']:.5f}"
+        )
+
+# ==============================================================
 # 14. CACHED MARKET DATA
 # ==============================================================
 
@@ -1166,7 +1570,13 @@ if st.session_state.nav_page == "Dashboard":
 
         show_metrics(df)
 
-        signal = ai_signal(df)
+        signal = ai_signal(df, timeframe)
+process_signal_notifications(
+    df,
+    signal,
+    selected_name,
+    timeframe
+)
         structure = market_structure(df)
 
         left, right = st.columns(2)
@@ -1251,20 +1661,33 @@ elif st.session_state.nav_page == "Live Market":
     )
 
     @st.fragment(run_every="3s")
-    def live_market():
+def live_market():
 
-        live_df = load_data()
+    live_df = load_data()
 
-        if live_df.empty:
+    if live_df.empty:
 
-            st.error("Market data unavailable.")
+        st.error("Market data unavailable.")
 
-            if st.session_state.deriv_data_error:
-                st.code(st.session_state.deriv_data_error)
+        if st.session_state.deriv_data_error:
+            st.code(st.session_state.deriv_data_error)
 
-            return
+        return
 
-        show_metrics(live_df)
+    # AI SIGNAL NOTIFICATIONS
+    live_result = ai_signal(live_df, timeframe)
+
+    process_signal_notifications(
+        live_df,
+        live_result,
+        selected_name,
+        timeframe
+    )
+
+    # CONFIRMED TRADE MONITORING
+    monitor_confirmed_trade(live_df)
+
+    show_metrics(live_df)
 
         tradingview_chart(
             live_df,
@@ -1305,6 +1728,14 @@ elif st.session_state.nav_page == "AI Analysis":
     else:
 
         result = ai_signal(df, timeframe)
+process_signal_notifications(
+    df,
+    result,
+    selected_name,
+    timeframe
+)
+
+monitor_confirmed_trade(df)
 
         st.subheader("Market Signal")
 
@@ -1913,6 +2344,32 @@ elif st.session_state.nav_page == "Settings":
         st.cache_data.clear()
         st.rerun()
 
+
+    st.divider()
+
+    st.subheader("Notification Center")
+
+    st.session_state.telegram_enabled = st.toggle(
+        "Enable Telegram Alerts",
+        value=st.session_state.telegram_enabled
+    )
+
+    st.caption(
+        "Website alerts remain enabled. Telegram alerts "
+        "require valid bot credentials in Streamlit Secrets."
+    )
+
+    history = st.session_state.notification_history
+
+    if history:
+
+        st.dataframe(
+            pd.DataFrame(history),
+            use_container_width=True
+        )
+
+    else:
+        st.info("No notifications received yet.")
 
 # ==============================================================
 # 26. FOOTER
