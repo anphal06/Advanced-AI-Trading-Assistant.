@@ -264,7 +264,48 @@ def get_deriv_symbols():
 
     return result, None
 
+# ==============================================================
+# 5B. MULTI-MARKET SCANNER SYMBOL FILTER
+# ==============================================================
 
+def get_scanner_symbols():
+
+    all_symbols, error = get_deriv_symbols()
+
+    if error or not all_symbols:
+        return {}, error
+
+    selected = {}
+
+    for name, symbol in all_symbols.items():
+
+        label = name.upper()
+        code = symbol.upper()
+
+        # GOLD
+        if "XAUUSD" in code or "GOLD" in label:
+            selected[name] = symbol
+
+        # FOREX
+        elif "EURUSD" in code:
+            selected[name] = symbol
+
+        elif "GBPUSD" in code:
+            selected[name] = symbol
+
+        # BITCOIN
+        elif "BTCUSD" in code:
+            selected[name] = symbol
+
+        # ALL VOLATILITY INDICES
+        elif (
+            "VOLATILITY" in label
+            or code.startswith("R_")
+            or code.startswith("1HZ")
+        ):
+            selected[name] = symbol
+
+    return selected, None
 
 # ==============================================================
 # 6. HISTORICAL CANDLES
